@@ -432,20 +432,32 @@ export default function App() {
             </div>
             <div className="flex flex-wrap gap-2">
               {authFallbackUrl && (
-                <a
-                  href={authFallbackUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-xl bg-amber-400 px-3 py-1.5 font-bold text-slate-950"
-                >
-                  Open in Browser to Sign In <ExternalLink className="h-3.5 w-3.5" />
-                </a>
+                <>
+                  <a
+                    href={authFallbackUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-xl bg-amber-400 px-3 py-1.5 font-bold text-slate-950"
+                  >
+                    Open in Browser to Sign In <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(authFallbackUrl).catch(() => {});
+                      setAuthNotice('已複製網址！請切到 iPhone 的 Safari 瀏覽器貼上即可正常 Google 登入。');
+                    }}
+                    className="rounded-xl border border-amber-400/60 bg-slate-900/70 px-3 py-1.5 font-semibold text-amber-200"
+                  >
+                    複製網址到 Safari 開啟
+                  </button>
+                </>
               )}
               {showForcePopupBtn && (
                 <button
                   type="button"
                   onClick={() => ensureSignedIn(true)}
-                  className="rounded-xl border border-amber-400/50 px-3 py-1.5 font-semibold text-amber-200 hover:bg-amber-500/20"
+                  className="rounded-xl border border-amber-400/40 px-3 py-1.5 font-semibold text-amber-200/80 hover:bg-amber-500/20"
                 >
                   仍嘗試直接登入
                 </button>

@@ -87,7 +87,16 @@ export function isIosStandalonePwa() {
 export function isInAppWebView() {
   if (typeof navigator === 'undefined') return false;
   const ua = navigator.userAgent || '';
-  return /\bLine\/|FBAN|FBAV|Instagram|MicroMessenger|WeChat|Twitter|Snapchat/i.test(ua);
+  if (/\bLine\/|FBAN|FBAV|Instagram|MicroMessenger|WeChat|Twitter|Snapchat|Antigravity/i.test(ua)) {
+    return true;
+  }
+  // iOS App 內建 WKWebView 會有 iPhone/iPad + AppleWebKit，但沒有 Safari/（也非 Chrome/Firefox/Edge）
+  const isIos = /iPhone|iPad|iPod/i.test(ua);
+  const isKnownMobileBrowser = /Safari\/|CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua);
+  if (isIos && /AppleWebKit/i.test(ua) && !isKnownMobileBrowser && !isIosStandalonePwa()) {
+    return true;
+  }
+  return false;
 }
 
 export async function signInWithGoogle() {
