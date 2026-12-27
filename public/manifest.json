@@ -3,7 +3,7 @@
   "short_name": "台帳通",
   "description": "支援 iPhone 捷徑自動執行、全台灣 38 家銀行信用卡偵測、LINE Pay 付款判斷、電子發票 QR 與傳統發票相機 OCR",
   "start_url": "/",
-  "display": "standalone",
+  "display": "browser",
   "background_color": "#020617",
   "theme_color": "#0F172A",
   "orientation": "portrait",
