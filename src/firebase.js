@@ -1,11 +1,30 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import {
+  initializeAuth,
+  browserLocalPersistence,
+  inMemoryPersistence,
+  browserPopupRedirectResolver,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signOut
+} from 'firebase/auth';
+import { initializeFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
+
+// 使用 experimentalAutoDetectLongPolling 避免 iPhone Safari 行動網路下 WebChannel 連線卡死
+export const db = initializeFirestore(
+  app,
+  { experimentalAutoDetectLongPolling: true },
+  firebaseConfig.firestoreDatabaseId
+);
+
+// 明確使用 browserLocalPersistence 避開 iOS Safari / WebKit IndexedDB Auth 死鎖
+export const auth = initializeAuth(app, {
+  persistence: [browserLocalPersistence, inMemoryPersistence],
+  popupRedirectResolver: browserPopupRedirectResolver
+});
 
 export const OperationType = {
   CREATE: 'create',
@@ -55,6 +74,22 @@ export function isEmbeddedIframe() {
   }
 }
 
+export function isIosStandalonePwa() {
+  if (typeof window === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const isIos = /iPhone|iPad|iPod/i.test(ua);
+  const standalone =
+    window.navigator.standalone === true ||
+    window.matchMedia?.('(display-mode: standalone)')?.matches === true;
+  return isIos && standalone;
+}
+
+export function isInAppWebView() {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /\bLine\/|FBAN|FBAV|Instagram|MicroMessenger|WeChat|Twitter|Snapchat/i.test(ua);
+}
+
 export async function signInWithGoogle() {
   const standaloneUrl = new URL(window.location.href);
   if (standaloneUrl.hostname === '127.0.0.1') {
@@ -65,7 +100,7 @@ export async function signInWithGoogle() {
 
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
-  const cred = await signInWithPopup(auth, provider);
+  const cred = await signInWithPopup(auth, provider, browserPopupRedirectResolver);
   return cred.user;
 }
 

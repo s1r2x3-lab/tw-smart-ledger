@@ -20,7 +20,9 @@ import {
   LogIn,
   LogOut,
   ExternalLink,
-  Barcode
+  Barcode,
+  Loader2,
+  X
 } from 'lucide-react';
 import {
   auth,
@@ -30,7 +32,9 @@ import {
   signInWithGoogle,
   signOutUser,
   getStandaloneSignInUrl,
-  isEmbeddedIframe
+  isEmbeddedIframe,
+  isIosStandalonePwa,
+  isInAppWebView
 } from './firebase.js';
 import {
   computeReplayKey,
@@ -57,8 +61,10 @@ export default function App() {
   const [scanSubMode, setScanSubMode] = useState('qr');
   const [user, setUser] = useState(null);
   const [authReady, setAuthReady] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
   const [authFallbackUrl, setAuthFallbackUrl] = useState('');
   const [authNotice, setAuthNotice] = useState('');
+  const [showForcePopupBtn, setShowForcePopupBtn] = useState(false);
   const [transactions, setTransactions] = useState([]);
   const [keyStatus, setKeyStatus] = useState(null);
   const [preference, setPreference] = useState(null);
@@ -110,6 +116,12 @@ export default function App() {
 
       setUser(currentUser);
       setAuthReady(true);
+      if (currentUser) {
+        setSigningIn(false);
+        setAuthNotice('');
+        setAuthFallbackUrl('');
+        setShowForcePopupBtn(false);
+      }
 
       if (!currentUser) {
         setTransactions([]);
@@ -130,7 +142,10 @@ export default function App() {
             .sort((a, b) => String(b.transactionDate || '').localeCompare(String(a.transactionDate || '')));
           setTransactions(rows);
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'transactions')
+        (err) => {
+          setAuthNotice(`讀取雲端帳本時發生錯誤：${err?.message || '請重新整理頁面'}`);
+          handleFirestoreError(err, OperationType.LIST, 'transactions');
+        }
       );
 
       unsubKey = onSnapshot(
@@ -158,14 +173,48 @@ export default function App() {
     };
   }, []);
 
-  async function ensureSignedIn() {
+  async function ensureSignedIn(forceArg = false) {
+    const forcePopup = forceArg === true;
     if (auth.currentUser) return auth.currentUser;
+    if (signingIn && !forcePopup) return null;
+
+    // 偵測 iOS 主畫面全螢幕 PWA 或 LINE/FB 內建瀏覽器，避免直接開啟彈窗造成死當白畫面
+    if (!forcePopup && (isIosStandalonePwa() || isInAppWebView())) {
+      setAuthFallbackUrl(getStandaloneSignInUrl());
+      setShowForcePopupBtn(true);
+      setAuthNotice(
+        isInAppWebView()
+          ? '偵測到您正使用 App 內建瀏覽器（如 LINE／FB），Google 安全政策會阻擋登入視窗。請點擊下方按鈕改用 Safari 開啟登入。'
+          : '偵測到您從 iPhone 主畫面全螢幕開啟。iOS 系統會切斷主畫面 WebApp 的 Google 登入彈窗導致卡住，建議先點下方按鈕用 Safari 瀏覽器開啟並完成登入！'
+      );
+      return null;
+    }
+
+    setSigningIn(true);
     setAuthNotice('');
+    setShowForcePopupBtn(false);
+
+    // 12 秒卡住保護：若 Safari 封鎖或彈窗失去回應，自動解鎖畫面並顯示恢復按鈕
+    const hangTimer = setTimeout(() => {
+      if (!auth.currentUser) {
+        setSigningIn(false);
+        setAuthFallbackUrl(getStandaloneSignInUrl());
+        setAuthNotice(
+          'Google 登入視窗回應較慢或被瀏覽器阻擋。請檢查 iPhone「設定 → Safari → 關閉阻擋彈出式視窗」，或點擊下方按鈕於 Safari 新視窗開啟登入。'
+        );
+      }
+    }, 12000);
+
     try {
       const signedIn = await signInWithGoogle();
+      clearTimeout(hangTimer);
+      setSigningIn(false);
       setAuthFallbackUrl('');
+      setAuthNotice('');
       return signedIn;
     } catch (err) {
+      clearTimeout(hangTimer);
+      setSigningIn(false);
       const code = err?.code || '';
       if (
         isEmbeddedIframe() ||
@@ -175,7 +224,11 @@ export default function App() {
         code === 'auth/unauthorized-domain'
       ) {
         setAuthFallbackUrl(getStandaloneSignInUrl());
-        setAuthNotice('目前瀏覽環境阻擋了登入視窗，請點擊下方「在瀏覽器中開啟並登入」。');
+        setAuthNotice(
+          code === 'auth/popup-blocked'
+            ? '瀏覽器阻擋了 Google 登入視窗，請允許彈出式視窗，或點擊下方按鈕在瀏覽器中開啟登入。'
+            : '登入視窗已關閉或被目前環境限制，請點擊下方按鈕於 Safari 瀏覽器開啟並登入。'
+        );
       } else {
         setAuthNotice(`登入未完成：${err?.message || '請再試一次'}`);
       }
@@ -344,10 +397,12 @@ export default function App() {
               ) : (
                 <button
                   type="button"
-                  onClick={ensureSignedIn}
-                  className="inline-flex items-center gap-1 rounded-full bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                  disabled={signingIn}
+                  onClick={() => ensureSignedIn()}
+                  className="inline-flex items-center gap-1 rounded-full bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-70"
                 >
-                  <LogIn className="h-3.5 w-3.5" /> 登入
+                  {signingIn ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <LogIn className="h-3.5 w-3.5" />}
+                  {signingIn ? '登入中…' : '登入'}
                 </button>
               )
             )}
@@ -355,21 +410,47 @@ export default function App() {
         </div>
       </header>
 
-      {/* 內嵌預覽或阻擋彈窗時的外部開啟連結 */}
+      {/* 內嵌預覽、iOS 主畫面全螢幕或阻擋彈窗時的恢復提示 */}
       {(authNotice || authFallbackUrl) && (
         <div className="mx-auto max-w-lg px-4 pt-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200">
-            <span>{authNotice}</span>
-            {authFallbackUrl && (
-              <a
-                href={authFallbackUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 rounded-xl bg-amber-400 px-3 py-1.5 font-bold text-slate-950"
+          <div className="space-y-2.5 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs text-amber-100">
+            <div className="flex items-start justify-between gap-2">
+              <span className="leading-relaxed">{authNotice}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthNotice('');
+                  setAuthFallbackUrl('');
+                  setShowForcePopupBtn(false);
+                  setSigningIn(false);
+                }}
+                className="shrink-0 rounded-lg p-1 text-amber-300 hover:bg-amber-500/20"
+                aria-label="關閉提示"
               >
-                Open in Browser to Sign In <ExternalLink className="h-3.5 w-3.5" />
-              </a>
-            )}
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {authFallbackUrl && (
+                <a
+                  href={authFallbackUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-xl bg-amber-400 px-3 py-1.5 font-bold text-slate-950"
+                >
+                  Open in Browser to Sign In <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
+              {showForcePopupBtn && (
+                <button
+                  type="button"
+                  onClick={() => ensureSignedIn(true)}
+                  className="rounded-xl border border-amber-400/50 px-3 py-1.5 font-semibold text-amber-200 hover:bg-amber-500/20"
+                >
+                  仍嘗試直接登入
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
