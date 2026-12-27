@@ -8,11 +8,12 @@ import {
   Send,
   ShieldCheck,
   CreditCard,
-  Mail,
   MessageSquare,
   Camera,
   Loader2,
-  Trash2
+  Trash2,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import { auth } from '../firebase.js';
 
@@ -23,8 +24,11 @@ export default function ShortcutsGuideTab({ user, keyStatus, onSignIn }) {
   const [testResult, setTestResult] = useState(null);
   const [copiedField, setCopiedField] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
-  const webhookUrl = `${window.location.origin}/api/ingest/shortcut`;
+  const origin = window.location.origin;
+  const shortBaseUrl = freshToken ? `${origin}/s/${freshToken}` : `${origin}/s/你的金鑰`;
+  const applePaySimpleUrl = `${shortBaseUrl}?a=`;
 
   function copyText(value, field) {
     navigator.clipboard?.writeText(value).catch(() => {});
@@ -79,23 +83,14 @@ export default function ShortcutsGuideTab({ user, keyStatus, onSignIn }) {
     }
   }
 
-  async function handleLiveWebhookTest() {
+  async function handleQuickTest() {
     if (!freshToken) return;
     setTesting(true);
     setTestResult(null);
     try {
-      const res = await fetch('/api/ingest/shortcut', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${freshToken}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          mode: 'auto',
-          sender: '國泰世華',
-          text: `國泰世華CUBE卡末四碼3309於${new Date().toISOString().slice(0, 10)}在LINEPAY*星巴克台北101消費新台幣${120 + Math.floor(Math.random() * 80)}元`
-        })
-      });
+      const amt = 110 + Math.floor(Math.random() * 90);
+      const url = `/s/${encodeURIComponent(freshToken)}?a=${amt}&m=${encodeURIComponent('星巴克測試門市')}&c=${encodeURIComponent('玉山銀行 8821')}`;
+      const res = await fetch(url);
       const data = await res.json();
       setTestResult(data);
     } catch (err) {
@@ -105,197 +100,184 @@ export default function ShortcutsGuideTab({ user, keyStatus, onSignIn }) {
     }
   }
 
-  const shortcutSteps = [
-    {
-      icon: CreditCard,
-      color: 'text-emerald-400 bg-emerald-500/15',
-      title: '1. Apple Pay 感應自動記帳（免開 App）',
-      trigger: '捷徑 → 自動化 → 新增 →「交易」→ 選取卡片 → 勾選「立即執行」',
-      body: '{"mode":"apple_pay","amount":"[交易金額]","merchant":"[商家]","cardName":"[卡片或票卡]"}'
-    },
-    {
-      icon: MessageSquare,
-      color: 'text-sky-400 bg-sky-500/15',
-      title: '2. 全台灣 38 家銀行刷卡簡訊自動偵測',
-      trigger: '捷徑 → 自動化 →「訊息」→ 訊息包含「刷卡」或「消費」（可多建一組「授權」）→ 立即執行',
-      body: '{"mode":"bank_sms","sender":"[訊息寄件人]","text":"[捷徑輸入]"}'
-    },
-    {
-      icon: Mail,
-      color: 'text-amber-400 bg-amber-500/15',
-      title: '3. 銀行與 LINE Pay 消費 Email 自動偵測',
-      trigger: '捷徑 → 自動化 →「電子郵件」→ 主旨包含「消費通知」或「LINE Pay」→ 立即執行',
-      body: '{"mode":"auto","sender":"[寄件人]","text":"[電子郵件內容]"}'
-    },
-    {
-      icon: Camera,
-      color: 'text-[#06C755] bg-[#06C755]/15',
-      title: '4. LINE Pay 付款明細一鍵截圖辨識（點數／iPASS）',
-      trigger: '捷徑 → 拍攝螢幕截圖 →「從影像擷取文字」→ 綁定 iPhone 動作按鈕或背面輕點兩下',
-      body: '{"mode":"line_pay","text":"[擷取的文字]"}'
-    }
-  ];
-
   return (
     <div className="space-y-4">
-      {/* 金鑰與 Webhook 端點設定卡片 */}
+      {/* 步驟一：產生專屬超短網址 */}
       <div className="glass-panel rounded-3xl p-4 space-y-3.5">
         <div className="flex items-start justify-between gap-2">
           <div>
             <h3 className="flex items-center gap-1.5 text-sm font-semibold text-white">
               <Smartphone className="h-4 w-4 text-emerald-400" />
-              iPhone 捷徑自動執行連線設定
+              iPhone 極簡自動記帳（免標頭、免 JSON）
             </h3>
             <p className="mt-0.5 text-[11px] text-slate-400">
-              全程免提供網銀帳密，由 iPhone 原生「捷徑」在消費當下背景呼叫安全端點完成記帳。
+              只要產生專屬短網址並貼進 iPhone「捷徑」，免填網銀帳密、自動攔截 OTP。
             </p>
           </div>
-          <span className="shrink-0 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300">
-            OTP 自動過濾
-          </span>
-        </div>
-
-        {/* Webhook URL */}
-        <div className="rounded-2xl bg-slate-950 p-3">
-          <div className="flex items-center justify-between text-[11px] text-slate-400">
-            <span>Webhook URL（方法請選 POST · JSON）</span>
-            <button
-              type="button"
-              onClick={() => copyText(webhookUrl, 'url')}
-              className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300"
-            >
-              {copiedField === 'url' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-              {copiedField === 'url' ? '已複製' : '複製'}
-            </button>
-          </div>
-          <p className="mt-1 break-all font-mono text-xs text-slate-200">{webhookUrl}</p>
-        </div>
-
-        {/* 個人捷徑金鑰 */}
-        <div className="rounded-2xl bg-slate-950 p-3 space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-200">
-              <KeyRound className="h-3.5 w-3.5 text-amber-400" />
-              專屬捷徑金鑰（Header：`x-shortcut-key`）
+          {keyStatus?.active && (
+            <span className="shrink-0 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+              已觸發 {keyStatus.webhookCount || 0} 次
             </span>
-            {keyStatus?.active && (
-              <span className="text-[10px] text-emerald-400">
-                已啟用 · 累計觸發 {keyStatus.webhookCount || 0} 次
-              </span>
-            )}
-          </div>
-
-          {freshToken ? (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5">
-                <code className="break-all text-xs text-amber-200">{freshToken}</code>
-                <button
-                  type="button"
-                  onClick={() => copyText(freshToken, 'token')}
-                  className="shrink-0 rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-slate-950"
-                >
-                  {copiedField === 'token' ? '已複製' : '複製金鑰'}
-                </button>
-              </div>
-              <p className="text-[10px] text-amber-300/90">
-                基於安全原則，明文金鑰僅顯示這一次（雲端僅存 SHA-256 雜湊）。請立即貼入 iPhone 捷徑。
-              </p>
-              <button
-                type="button"
-                disabled={testing}
-                onClick={handleLiveWebhookTest}
-                className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-sky-500 py-2 text-xs font-bold text-slate-950 hover:bg-sky-400"
-              >
-                {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-                模擬 iPhone 捷徑發送測試訊號
-              </button>
-            </div>
-          ) : (
-            <p className="text-[11px] text-slate-400">
-              {keyStatus?.active
-                ? `目前金鑰前綴：${keyStatus.keyPrefix}••••（如需查看新明文請點擊重新產生）`
-                : '尚未產生 iPhone 捷徑金鑰。點擊下方按鈕立即建立專屬加密金鑰。'}
-            </p>
           )}
+        </div>
 
-          <div className="flex gap-2">
+        <div className="flex gap-2">
+          <button
+            type="button"
+            disabled={loadingKey}
+            onClick={handleRotateKey}
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-emerald-500 py-3 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-60"
+          >
+            {loadingKey ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
+            {user ? (keyStatus?.active ? '重新產生專屬短網址' : '一鍵產生我的專屬短網址') : '登入並產生專屬短網址'}
+          </button>
+          {keyStatus?.active && (
             <button
               type="button"
               disabled={loadingKey}
-              onClick={handleRotateKey}
-              className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-60"
+              onClick={handleRevokeKey}
+              className="inline-flex items-center justify-center rounded-2xl bg-rose-500/15 px-3.5 text-rose-300 hover:bg-rose-500/25"
+              title="停用金鑰"
             >
-              {loadingKey ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-              {user ? (keyStatus?.active ? '輪替新金鑰' : '產生 iPhone 捷徑金鑰') : '登入並產生捷徑金鑰'}
+              <Trash2 className="h-4 w-4" />
             </button>
-            {keyStatus?.active && (
+          )}
+        </div>
+
+        {!freshToken && keyStatus?.active && (
+          <p className="text-[11px] text-slate-400">
+            目前金鑰前綴：<span className="font-mono text-slate-200">{keyStatus.keyPrefix}••••</span>（為保安全明文僅顯示一次，如需複製請點上方重新產生）
+          </p>
+        )}
+
+        {freshToken && (
+          <div className="space-y-2.5 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-emerald-200">專屬短網址已就緒（點下方直接複製）</span>
               <button
                 type="button"
-                disabled={loadingKey}
-                onClick={handleRevokeKey}
-                className="inline-flex items-center justify-center rounded-xl bg-rose-500/15 px-3 text-rose-300 hover:bg-rose-500/25"
-                title="停用金鑰"
+                disabled={testing}
+                onClick={handleQuickTest}
+                className="inline-flex items-center gap-1 rounded-lg bg-sky-500 px-2.5 py-1 text-[11px] font-bold text-slate-950"
               >
-                <Trash2 className="h-4 w-4" />
+                {testing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
+                一鍵測試
               </button>
-            )}
-          </div>
-
-          {errorMsg && <p className="text-xs text-rose-400">{errorMsg}</p>}
-          {testResult && (
-            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs">
-              <p className="font-bold text-emerald-300">iPhone 推播預覽：{testResult.bannerTitle}</p>
-              <p className="mt-0.5 text-slate-200">{testResult.bannerBody}</p>
             </div>
-          )}
+            <p className="text-[10px] text-emerald-100/80">
+              明文網址僅顯示這一次（雲端僅存純後端加密雜湊），請立即複製貼到 iPhone 捷徑。
+            </p>
+          </div>
+        )}
+
+        {errorMsg && <p className="text-xs text-rose-400">{errorMsg}</p>}
+        {testResult && (
+          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs">
+            <p className="font-bold text-emerald-300">測試成功：{testResult.bannerTitle}</p>
+            <p className="mt-0.5 text-slate-200">{testResult.bannerBody}</p>
+          </div>
+        )}
+      </div>
+
+      {/* 極簡卡片 1：Apple Pay 感應（零進階設定） */}
+      <div className="glass-panel rounded-3xl p-4 space-y-2.5">
+        <div className="flex items-center gap-2">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+            <CreditCard className="h-4 w-4" />
+          </span>
+          <div>
+            <p className="text-xs font-bold text-white">① Apple Pay 自動記帳（最簡單，免開進階選項）</p>
+            <p className="text-[10px] text-emerald-300">免改 POST · 免標頭 · 免 JSON</p>
+          </div>
+        </div>
+
+        <ol className="list-decimal space-y-1 pl-4 text-[11px] leading-relaxed text-slate-300">
+          <li>打開 iPhone「捷徑」→ 底部「自動化」→「+」→「交易」→ 勾「立即執行」。</li>
+          <li>只加 1 個動作「取得 URL 內容」→ 貼上下方網址，在 <code className="text-emerald-300">a=</code> 後面點選「金額」即完成！</li>
+        </ol>
+
+        <div className="rounded-2xl bg-slate-950 p-3">
+          <div className="flex items-center justify-between text-[10px] text-slate-400">
+            <span>Apple Pay 專用短網址（可選加 &amp;m=商家&amp;c=卡片）</span>
+            <button
+              type="button"
+              onClick={() => copyText(applePaySimpleUrl, 'ap')}
+              className="inline-flex items-center gap-1 font-semibold text-emerald-400"
+            >
+              {copiedField === 'ap' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+              {copiedField === 'ap' ? '已複製' : '複製網址'}
+            </button>
+          </div>
+          <code className="mt-1 block break-all text-[11px] text-emerald-300">{applePaySimpleUrl}</code>
         </div>
       </div>
 
-      {/* 4 大 iPhone 自動化捷徑設定食譜 */}
-      <div className="space-y-2.5">
-        <h4 className="px-1 text-xs font-semibold uppercase tracking-wider text-slate-400">
-          iPhone「捷徑」App 4 大自動執行設定步驟
-        </h4>
-        {shortcutSteps.map((step) => {
-          const Icon = step.icon;
-          return (
-            <div key={step.title} className="glass-panel rounded-2xl p-3.5 space-y-2">
-              <div className="flex items-center gap-2.5">
-                <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${step.color}`}>
-                  <Icon className="h-4 w-4" />
-                </span>
-                <p className="text-xs font-semibold text-white">{step.title}</p>
-              </div>
-              <p className="text-[11px] leading-relaxed text-slate-300">{step.trigger}</p>
-              <div className="rounded-xl bg-slate-950 p-2.5">
-                <div className="flex items-center justify-between text-[10px] text-slate-500">
-                  <span>「取得 URL 內容」JSON 內文</span>
-                  <button
-                    type="button"
-                    onClick={() => copyText(step.body, step.title)}
-                    className="text-emerald-400"
-                  >
-                    {copiedField === step.title ? '已複製' : '複製 JSON'}
-                  </button>
-                </div>
-                <code className="mt-1 block break-all text-[11px] text-emerald-300">{step.body}</code>
-              </div>
-            </div>
-          );
-        })}
+      {/* 極簡卡片 2：銀行簡訊 / Email / LINE Pay 截圖 */}
+      <div className="glass-panel rounded-3xl p-4 space-y-2.5">
+        <div className="flex items-center gap-2">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400">
+            <MessageSquare className="h-4 w-4" />
+          </span>
+          <div>
+            <p className="text-xs font-bold text-white">② 銀行簡訊／Email／LINE Pay 截圖（免標頭、免 JSON）</p>
+            <p className="text-[10px] text-sky-300">整段文字直接送出，自動辨識 38 家銀行與 LINE Pay</p>
+          </div>
+        </div>
+
+        <ol className="list-decimal space-y-1 pl-4 text-[11px] leading-relaxed text-slate-300">
+          <li>觸發條件選「訊息」（含「刷卡」或「消費」）、「電子郵件」（含「LINE Pay」），或截圖＋「從影像擷取文字」。</li>
+          <li>加 1 個動作「取得 URL 內容」→ 貼上下方網址 → 方法改 <b>POST</b> → 要求內文改 <b>檔案</b> → 選「捷徑輸入」或「來自影像的文字」即完成！</li>
+        </ol>
+
+        <div className="rounded-2xl bg-slate-950 p-3">
+          <div className="flex items-center justify-between text-[10px] text-slate-400">
+            <span>簡訊／Email／LINE Pay 專用短網址</span>
+            <button
+              type="button"
+              onClick={() => copyText(shortBaseUrl, 'txt')}
+              className="inline-flex items-center gap-1 font-semibold text-sky-400"
+            >
+              {copiedField === 'txt' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+              {copiedField === 'txt' ? '已複製' : '複製網址'}
+            </button>
+          </div>
+          <code className="mt-1 block break-all text-[11px] text-sky-300">{shortBaseUrl}</code>
+        </div>
       </div>
 
-      {/* 加入 iPhone 主畫面提示 + 開源致謝 */}
-      <div className="glass-panel rounded-2xl p-4 space-y-2 text-[11px] leading-relaxed text-slate-400">
+      {/* 背面輕點小提示 + 進階摺疊 */}
+      <div className="glass-panel rounded-2xl p-3.5 space-y-2 text-[11px] text-slate-400">
         <p className="flex items-center gap-1.5 font-semibold text-slate-200">
-          <ShieldCheck className="h-4 w-4 text-emerald-400" />
-          安裝到 iPhone 主畫面（PWA 全螢幕體驗）
+          <Camera className="h-3.5 w-3.5 text-[#06C755]" />
+          LINE Pay 背面點兩下捷徑
         </p>
         <p>
-          使用 iPhone Safari 開啟本網址 → 點擊底部「分享」按鈕 → 選擇「加入主畫面」，即可像原生 App 一般全螢幕使用相機掃發票與即時對帳。
+          建立捷徑：「拍攝螢幕截圖」→「從影像擷取文字」→「取得 URL 內容（POST 上方網址、檔案選取文字）」，再到 iPhone「設定 → 輔助使用 → 觸控 → 背面輕點」綁定即可。
         </p>
-        <p className="border-t border-slate-800 pt-2 text-[10px] text-slate-500">
-          開源演算法參考（MIT）：shiftline-tw/docrush（財政部電子發票雙 QR v1.9 規格）、scales-baby/private-apple-pay-shortcuts（OTP 安全攔截與 64-bit FNV-1a 防重複指紋）、TedLin1993/all-set-tw（台灣刷卡與發票配對去重概念）。
+        <button
+          type="button"
+          onClick={() => setShowAdvanced((v) => !v)}
+          className="flex w-full items-center justify-between border-t border-slate-800 pt-2 text-[10px] text-slate-500 hover:text-slate-300"
+        >
+          <span>檢視進階開發者 JSON Webhook 規格</span>
+          {showAdvanced ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+        </button>
+        {showAdvanced && (
+          <div className="rounded-xl bg-slate-950 p-2.5 font-mono text-[10px] text-slate-400 space-y-1">
+            <p>POST {origin}/api/ingest/shortcut</p>
+            <p>Header: x-shortcut-key: {freshToken || 'twl_...'}</p>
+            <p>Body: {'{"mode":"auto","text":"..."}'}</p>
+          </div>
+        )}
+      </div>
+
+      <div className="glass-panel rounded-2xl p-3.5 text-[11px] text-slate-400">
+        <p className="flex items-center gap-1.5 font-semibold text-slate-200">
+          <ShieldCheck className="h-4 w-4 text-emerald-400" />
+          加入 iPhone 主畫面
+        </p>
+        <p className="mt-1">
+          用 Safari 開啟本頁 → 分享 →「加入主畫面」，即可全螢幕掃描發票與亮出載具條碼。
         </p>
       </div>
     </div>

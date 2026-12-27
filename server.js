@@ -30,6 +30,8 @@ const adminDb = getAdminFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: false, limit: '256kb' }));
+app.use(express.text({ type: ['text/*', 'application/octet-stream'], limit: '256kb' }));
 
 const LOTTERY_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 let lotteryCache = {
@@ -199,21 +201,10 @@ app.delete('/api/shortcut-key', verifyBearerIdToken, async (req, res) => {
   }
 });
 
-/**
- * iPhone「捷徑」自動化 Webhook 端點
- * 支援：
- *  1) Apple Pay 交易感應觸發（amount, merchant, cardName）
- *  2) 台灣 38 家銀行刷卡簡訊 / Email 觸發（text, sender, mode: "bank_sms" | "bank_email"）
- *  3) LINE Pay 通知或截圖文字辨識觸發（text, mode: "line_pay"）
- *  4) 電子發票 QR / 傳統發票文字觸發
- */
-app.post('/api/ingest/shortcut', async (req, res) => {
+async function handleShortcutIngest(rawKey, payload, res) {
   try {
-    const authHeader = req.headers.authorization || '';
-    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const rawKey = bearer || String(req.headers['x-shortcut-key'] || req.body?.shortcutKey || '').trim();
-
-    if (!rawKey || !rawKey.startsWith('twl_')) {
+    const cleanKey = String(rawKey || '').trim();
+    if (!cleanKey || !cleanKey.startsWith('twl_')) {
       return res.status(401).json({
         ok: false,
         bannerTitle: '台帳通驗證失敗',
@@ -221,7 +212,7 @@ app.post('/api/ingest/shortcut', async (req, res) => {
       });
     }
 
-    const keyHash = sha256Hex(rawKey);
+    const keyHash = sha256Hex(cleanKey);
     const secretSnap = await adminDb.collection('automationKeySecrets').doc(keyHash).get();
 
     if (!secretSnap.exists || secretSnap.data()?.active !== true) {
@@ -235,8 +226,7 @@ app.post('/api/ingest/shortcut', async (req, res) => {
     const ownerId = secretSnap.data().ownerId;
     const keyMetaRef = adminDb.collection('automationKeys').doc(ownerId);
 
-    // 執行解析引擎
-    const parsed = parseAnyInput(req.body || {});
+    const parsed = parseAnyInput(payload || {});
     if (!parsed.ok) {
       return res.status(200).json({
         ok: true,
@@ -253,7 +243,6 @@ app.post('/api/ingest/shortcut', async (req, res) => {
     }
     const now = new Date().toISOString();
 
-    // 載入此使用者近 60 筆交易做防重複與跨通道配對（刷卡 + LINE Pay + 發票）
     const recentSnap = await adminDb
       .collection('transactions')
       .where('ownerId', '==', ownerId)
@@ -295,7 +284,6 @@ app.post('/api/ingest/shortcut', async (req, res) => {
       });
     }
 
-    // 寫入新交易紀錄
     const docData = {
       ...tx,
       ownerId,
@@ -324,13 +312,71 @@ app.post('/api/ingest/shortcut', async (req, res) => {
       bannerBody: `${cardTag} · ${tx.merchant} ${tx.currency} ${tx.amount}${lpTag}`
     });
   } catch (err) {
-    console.error('ingest shortcut error:', err);
+    console.error('ingest shortcut error:', err?.message || 'internal_error');
     return res.status(500).json({
       ok: false,
       bannerTitle: '台帳通處理錯誤',
       bannerBody: '伺服器暫時無法寫入紀錄，請稍後再試'
     });
   }
+}
+
+function normalizeShortPayload(req) {
+  const q = req.query || {};
+  const body = req.body;
+  const fromQuery = {
+    mode: q.mode || (q.a || q.amount ? 'apple_pay' : 'auto'),
+    amount: q.a ?? q.amount ?? undefined,
+    merchant: q.m ?? q.merchant ?? '',
+    cardName: q.c ?? q.card ?? q.cardName ?? '',
+    sender: q.s ?? q.sender ?? '',
+    text: q.t ?? q.text ?? ''
+  };
+
+  if (typeof body === 'string' && body.trim()) {
+    return {
+      ...fromQuery,
+      mode: q.mode || 'auto',
+      text: body.trim()
+    };
+  }
+  if (body && typeof body === 'object' && Object.keys(body).length > 0) {
+    return {
+      ...fromQuery,
+      ...body,
+      amount: body.amount ?? body.a ?? fromQuery.amount,
+      merchant: body.merchant ?? body.m ?? fromQuery.merchant,
+      cardName: body.cardName ?? body.card ?? body.c ?? fromQuery.cardName,
+      sender: body.sender ?? body.s ?? fromQuery.sender,
+      text: body.text ?? body.message ?? body.t ?? fromQuery.text
+    };
+  }
+  return fromQuery;
+}
+
+/**
+ * 超簡化 iPhone 捷徑短網址端點（免標頭、免 JSON）：
+ *  - GET  /s/:key?a=155&m=星巴克&c=玉山銀行  （Apple Pay 免展開進階設定）
+ *  - POST /s/:key  （純文字 body 直接送入銀行簡訊／Email／LINE Pay 截圖文字）
+ */
+app.get('/s/:key', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  return handleShortcutIngest(req.params.key, normalizeShortPayload(req), res);
+});
+
+app.post('/s/:key', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  return handleShortcutIngest(req.params.key, normalizeShortPayload(req), res);
+});
+
+/**
+ * 標準 iPhone「捷徑」自動化 JSON Webhook 端點（Header: x-shortcut-key）
+ */
+app.post('/api/ingest/shortcut', async (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const rawKey = bearer || String(req.headers['x-shortcut-key'] || req.body?.shortcutKey || '').trim();
+  return handleShortcutIngest(rawKey, req.body || {}, res);
 });
 
 // 靜態資源與 SPA 路由
@@ -338,7 +384,7 @@ const distDir = path.join(__dirname, 'dist');
 if (fs.existsSync(distDir)) {
   app.use(express.static(distDir, { maxAge: '1h' }));
   app.get('*', (req, res, next) => {
-    if (req.path.startsWith('/api/')) return next();
+    if (req.path.startsWith('/api/') || req.path.startsWith('/s/')) return next();
     return res.sendFile(path.join(distDir, 'index.html'));
   });
 }
