@@ -1,0 +1,11 @@
+{
+  "apiKey": "AIzaSyCa5Vl_1Il-ZztEI_W06fr5VZ5eYRe3baY",
+  "appId": "1:219118850365:web:620e71d7bbd1188f96b554",
+  "authDomain": "peerless-monitor-s4flp.firebaseapp.com",
+  "messagingSenderId": "219118850365",
+  "projectId": "peerless-monitor-s4flp",
+  "projectNumber": "219118850365",
+  "storageBucket": "peerless-monitor-s4flp.firebasestorage.app",
+  "version": "2",
+  "firestoreDatabaseId": "tw-ledger-db"
+}

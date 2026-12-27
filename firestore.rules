@@ -1,0 +1,250 @@
+rules_version = '2';
+
+// Assumed Data Model:
+//   Collection transactions (ID: auto-generated) ->
+//     ownerId: string (required, immutable, <= 128)
+//     amount: number (required, 0..100000000)
+//     currency: string (required, ISO 4217 ^[A-Z]{3}$)
+//     twdAmount: number (optional, 0..100000000)
+//     type: string (required, enum: expense | refund | income)
+//     merchant: string (required, 1..120)
+//     category: string (required, 1..32)
+//     transactionDate: string (required, strict ISO 8601 date/timestamp, 10..40)
+//     sourceChannel: string (required, enum: apple_pay | bank_sms | bank_email | line_pay | qr_invoice | traditional_invoice | manual)
+//     paymentStatus: string (required, enum: approved | refunded | declined | pending | points_only)
+//     bankCode: string (optional, <= 12)
+//     bankName: string (optional, <= 48)
+//     cardLast4: string (optional, empty or 4 digits)
+//     isLinePay: bool (required)
+//     linePayStatus: string (optional, enum: none | paid_credit_card | paid_mixed_points | paid_points_only | paid_ipass_money | refunded | failed)
+//     linePointsUsed: number (optional, 0..10000000)
+//     cardPaidAmount: number (optional, 0..100000000)
+//     invoiceNumber: string (optional, <= 20)
+//     invoiceType: string (optional, enum: none | qr_einvoice | traditional_paper)
+//     sellerTaxId: string (optional, empty or 8 digits)
+//     invoiceItems: list (optional, <= 10 strictly validated item maps {name, quantity, unitPrice})
+//     reconciled: bool (required)
+//     replayKey: string (optional, <= 64)
+//     note: string (optional, <= 500)
+//     createdAt: string (required, immutable, strict ISO 8601 date/timestamp, 10..40)
+//     updatedAt: string (optional, strict ISO 8601 date/timestamp, 10..40)
+//
+//   Collection automationKeys (ID: {uid}, server-managed display metadata only via Admin SDK) ->
+//     ownerId, keyPrefix, active, webhookCount, lastTriggeredAt, updatedAt (NO secret hashes)
+//
+//   Collection automationKeySecrets (ID: {keyHash}, strictly server-only via Admin SDK) ->
+//     ownerId, active, updatedAt (denied to all clients)
+//
+//   Collection userPreferences (ID: {uid}) ->
+//     ownerId: string (required, immutable, == uid)
+//     carrierCode: string (required, empty or Taiwan MOF mobile carrier ^/[0-9A-Z.+-]{7}$)
+//     carrierAlias: string (optional, <= 40)
+//     donateCode: string (optional, empty or 3..7 digits)
+//     updatedAt: string (required, strict ISO 8601 date/timestamp, 10..40)
+//
+// Access Matrix:
+//   Collection transactions ->
+//     get, list: authenticated owner only (resource.data.ownerId == request.auth.uid)
+//     create: authenticated owner only (request.resource.data.ownerId == request.auth.uid && isValidTransaction)
+//     update: authenticated owner only (resource.data.ownerId == request.auth.uid && immutable ownerId/createdAt && isValidTransaction)
+//     delete: authenticated owner only (resource.data.ownerId == request.auth.uid)
+//   Collection automationKeys ->
+//     get: authenticated owner only (request.auth.uid == uid)
+//     list, create, update, delete: denied for clients (server-only via Firebase Admin SDK)
+//   Collection automationKeySecrets ->
+//     read, write: denied for all clients (server-only via Firebase Admin SDK)
+//   Collection userPreferences ->
+//     get: authenticated owner only (request.auth.uid == uid)
+//     list: denied
+//     create, update: authenticated owner only (ownerId == uid && isValidUserPreference)
+//     delete: authenticated owner only (request.auth.uid == uid)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isIsoDateString(val) {
+      return val is string
+        && val.size() >= 10
+        && val.size() <= 40
+        && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,3})?(Z|[+-][0-9]{2}:[0-9]{2}))?$');
+    }
+
+    function isValidInvoiceItem(item) {
+      return item is map
+        && item.keys().hasAll(['name', 'quantity', 'unitPrice'])
+        && item.keys().hasOnly(['name', 'quantity', 'unitPrice'])
+        && item.name is string
+        && item.name.size() > 0
+        && item.name.size() <= 60
+        && item.quantity is number
+        && item.quantity >= 0
+        && item.quantity <= 100000
+        && item.unitPrice is number
+        && item.unitPrice >= 0
+        && item.unitPrice <= 100000000;
+    }
+
+    function isValidInvoiceItems(items) {
+      return items is list
+        && items.size() <= 10
+        && (items.size() <= 0 || isValidInvoiceItem(items[0]))
+        && (items.size() <= 1 || isValidInvoiceItem(items[1]))
+        && (items.size() <= 2 || isValidInvoiceItem(items[2]))
+        && (items.size() <= 3 || isValidInvoiceItem(items[3]))
+        && (items.size() <= 4 || isValidInvoiceItem(items[4]))
+        && (items.size() <= 5 || isValidInvoiceItem(items[5]))
+        && (items.size() <= 6 || isValidInvoiceItem(items[6]))
+        && (items.size() <= 7 || isValidInvoiceItem(items[7]))
+        && (items.size() <= 8 || isValidInvoiceItem(items[8]))
+        && (items.size() <= 9 || isValidInvoiceItem(items[9]));
+    }
+
+    function isValidTransaction(data) {
+      return hasRequiredFields([
+          'ownerId',
+          'amount',
+          'currency',
+          'type',
+          'merchant',
+          'category',
+          'transactionDate',
+          'sourceChannel',
+          'paymentStatus',
+          'isLinePay',
+          'reconciled',
+          'createdAt'
+        ])
+        && hasOnlyAllowedFields([
+          'ownerId',
+          'amount',
+          'currency',
+          'twdAmount',
+          'type',
+          'merchant',
+          'category',
+          'transactionDate',
+          'sourceChannel',
+          'paymentStatus',
+          'bankCode',
+          'bankName',
+          'cardLast4',
+          'isLinePay',
+          'linePayStatus',
+          'linePointsUsed',
+          'cardPaidAmount',
+          'invoiceNumber',
+          'invoiceType',
+          'sellerTaxId',
+          'invoiceItems',
+          'reconciled',
+          'replayKey',
+          'note',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId.size() > 0
+        && data.ownerId.size() <= 128
+        && data.amount is number
+        && data.amount >= 0
+        && data.amount <= 100000000
+        && data.currency is string
+        && data.currency.matches('^[A-Z]{3}$')
+        && (!('twdAmount' in data) || (data.twdAmount is number && data.twdAmount >= 0 && data.twdAmount <= 100000000))
+        && data.type in ['expense', 'refund', 'income']
+        && data.merchant is string
+        && data.merchant.size() > 0
+        && data.merchant.size() <= 120
+        && data.category is string
+        && data.category.size() > 0
+        && data.category.size() <= 32
+        && isIsoDateString(data.transactionDate)
+        && data.sourceChannel in ['apple_pay', 'bank_sms', 'bank_email', 'line_pay', 'qr_invoice', 'traditional_invoice', 'manual']
+        && data.paymentStatus in ['approved', 'refunded', 'declined', 'pending', 'points_only']
+        && (!('bankCode' in data) || (data.bankCode is string && data.bankCode.size() <= 12))
+        && (!('bankName' in data) || (data.bankName is string && data.bankName.size() <= 48))
+        && (!('cardLast4' in data) || (data.cardLast4 is string && data.cardLast4.matches('^([0-9]{4})?$')))
+        && data.isLinePay is bool
+        && (!('linePayStatus' in data) || (data.linePayStatus in ['none', 'paid_credit_card', 'paid_mixed_points', 'paid_points_only', 'paid_ipass_money', 'refunded', 'failed']))
+        && (!('linePointsUsed' in data) || (data.linePointsUsed is number && data.linePointsUsed >= 0 && data.linePointsUsed <= 10000000))
+        && (!('cardPaidAmount' in data) || (data.cardPaidAmount is number && data.cardPaidAmount >= 0 && data.cardPaidAmount <= 100000000))
+        && (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 20))
+        && (!('invoiceType' in data) || (data.invoiceType in ['none', 'qr_einvoice', 'traditional_paper']))
+        && (!('sellerTaxId' in data) || (data.sellerTaxId is string && data.sellerTaxId.matches('^([0-9]{8})?$')))
+        && (!('invoiceItems' in data) || isValidInvoiceItems(data.invoiceItems))
+        && data.reconciled is bool
+        && (!('replayKey' in data) || (data.replayKey is string && data.replayKey.size() <= 64))
+        && (!('note' in data) || (data.note is string && data.note.size() <= 500))
+        && isIsoDateString(data.createdAt)
+        && (!('updatedAt' in data) || isIsoDateString(data.updatedAt));
+    }
+
+    function isValidUserPreference(data, uid) {
+      return hasRequiredFields(['ownerId', 'carrierCode', 'updatedAt'])
+        && hasOnlyAllowedFields(['ownerId', 'carrierCode', 'carrierAlias', 'donateCode', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId == uid
+        && data.carrierCode is string
+        && data.carrierCode.size() <= 8
+        && data.carrierCode.matches('^(/[0-9A-Z.+-]{7})?$')
+        && (!('carrierAlias' in data) || (data.carrierAlias is string && data.carrierAlias.size() <= 40))
+        && (!('donateCode' in data) || (data.donateCode is string && data.donateCode.size() <= 8 && data.donateCode.matches('^([0-9]{3,7})?$')))
+        && isIsoDateString(data.updatedAt);
+    }
+
+    match /transactions/{transactionId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidTransaction(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && isValidTransaction(request.resource.data);
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /automationKeys/{uid} {
+      allow get: if isOwner(uid);
+      allow list: if false;
+      allow write: if false;
+    }
+
+    match /automationKeySecrets/{keyHash} {
+      allow read, write: if false;
+    }
+
+    match /userPreferences/{uid} {
+      allow get: if isOwner(uid);
+      allow list: if false;
+      allow create: if isOwner(uid) && isValidUserPreference(request.resource.data, uid);
+      allow update: if isOwner(uid)
+        && areImmutableFieldsUnchanged(['ownerId'])
+        && isValidUserPreference(request.resource.data, uid);
+      allow delete: if isOwner(uid);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "peerless-monitor-s4flp",
+    "production": "peerless-monitor-s4flp"
+  }
+}

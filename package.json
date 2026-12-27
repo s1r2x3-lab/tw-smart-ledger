@@ -1,0 +1,32 @@
+{
+  "name": "tw-smart-ledger",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "台灣智慧自動記帳 PWA：支援 iPhone 捷徑自動執行、全台灣銀行信用卡偵測、LINE Pay 付款判斷、電子發票 QR 與傳統發票相機 OCR",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "start": "node server.js",
+    "test": "node --test tests/*.test.js",
+    "lint:rules": "npx eslint firestore.rules"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "firebase-admin": "^13.1.0"
+  },
+  "devDependencies": {
+    "@firebase/eslint-plugin-security-rules": "0.0.2",
+    "@tailwindcss/postcss": "^4.0.9",
+    "@vitejs/plugin-react": "^4.3.4",
+    "eslint": "^9.0.0",
+    "firebase": "^11.4.0",
+    "jsqr": "^1.4.0",
+    "lucide-react": "^0.475.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "tailwindcss": "^4.0.9",
+    "tesseract.js": "^5.1.1",
+    "vite": "^6.2.0"
+  }
+}

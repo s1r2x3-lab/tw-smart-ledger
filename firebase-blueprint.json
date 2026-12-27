@@ -1,0 +1,260 @@
+{
+  "entities": {
+    "Transaction": {
+      "title": "Transaction",
+      "description": "A recorded financial transaction from Apple Pay, Taiwan bank credit card SMS/Email, LINE Pay, Taiwan QR e-invoice, traditional paper invoice OCR, or manual entry.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner",
+          "maxLength": 128
+        },
+        "amount": {
+          "type": "number",
+          "description": "Total transaction amount in transaction currency (non-negative)"
+        },
+        "currency": {
+          "type": "string",
+          "description": "ISO 4217 currency code such as TWD, JPY, USD",
+          "maxLength": 8,
+          "pattern": "^[A-Z]{3}$"
+        },
+        "twdAmount": {
+          "type": "number",
+          "description": "Estimated or actual amount in TWD"
+        },
+        "type": {
+          "type": "string",
+          "description": "expense, refund, or income",
+          "maxLength": 16
+        },
+        "merchant": {
+          "type": "string",
+          "description": "Merchant or store name",
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "description": "Spending category in Traditional Chinese",
+          "maxLength": 32
+        },
+        "transactionDate": {
+          "type": "string",
+          "description": "ISO 8601 date or timestamp string",
+          "maxLength": 40
+        },
+        "sourceChannel": {
+          "type": "string",
+          "description": "apple_pay, bank_sms, bank_email, line_pay, qr_invoice, traditional_invoice, or manual",
+          "maxLength": 32
+        },
+        "paymentStatus": {
+          "type": "string",
+          "description": "approved, refunded, declined, pending, or points_only",
+          "maxLength": 32
+        },
+        "bankCode": {
+          "type": "string",
+          "description": "Taiwan 3-digit bank code (e.g. 808, 013, 822) or empty",
+          "maxLength": 12
+        },
+        "bankName": {
+          "type": "string",
+          "description": "Taiwan bank or issuer name",
+          "maxLength": 48
+        },
+        "cardLast4": {
+          "type": "string",
+          "description": "Last 4 digits of credit/debit card",
+          "maxLength": 8
+        },
+        "isLinePay": {
+          "type": "boolean",
+          "description": "Whether payment went through LINE Pay"
+        },
+        "linePayStatus": {
+          "type": "string",
+          "description": "none, paid_credit_card, paid_mixed_points, paid_points_only, paid_ipass_money, refunded, or failed",
+          "maxLength": 32
+        },
+        "linePointsUsed": {
+          "type": "number",
+          "description": "LINE POINTS redeemed in this transaction"
+        },
+        "cardPaidAmount": {
+          "type": "number",
+          "description": "Actual credit card charge after LINE POINTS deduction"
+        },
+        "invoiceNumber": {
+          "type": "string",
+          "description": "Taiwan Uniform Invoice number (e.g. AB-12345678)",
+          "maxLength": 20
+        },
+        "invoiceType": {
+          "type": "string",
+          "description": "none, qr_einvoice, or traditional_paper",
+          "maxLength": 24
+        },
+        "sellerTaxId": {
+          "type": "string",
+          "description": "8-digit Taiwan seller GUI tax ID",
+          "maxLength": 16
+        },
+        "invoiceItems": {
+          "type": "array",
+          "description": "Parsed line items from QR or OCR invoice"
+        },
+        "reconciled": {
+          "type": "boolean",
+          "description": "True when bank/LINE Pay and invoice records have been matched and merged"
+        },
+        "replayKey": {
+          "type": "string",
+          "description": "64-bit FNV-1a deduplication fingerprint",
+          "maxLength": 64
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional user memo or summary",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601 creation timestamp",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO 8601 update timestamp",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "ownerId",
+        "amount",
+        "currency",
+        "type",
+        "merchant",
+        "category",
+        "transactionDate",
+        "sourceChannel",
+        "paymentStatus",
+        "isLinePay",
+        "reconciled",
+        "createdAt"
+      ]
+    },
+    "AutomationKey": {
+      "title": "AutomationKey",
+      "description": "Server-managed iPhone Shortcuts webhook display metadata per user (no secret hashes stored here).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID matching document ID",
+          "maxLength": 128
+        },
+        "keyPrefix": {
+          "type": "string",
+          "description": "First 12 characters of the token for display",
+          "maxLength": 24
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the webhook key is active"
+        },
+        "webhookCount": {
+          "type": "number",
+          "description": "Number of automated shortcut requests received"
+        },
+        "lastTriggeredAt": {
+          "type": "string",
+          "description": "Last automated ingestion timestamp",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last rotated timestamp",
+          "maxLength": 40
+        }
+      },
+      "required": ["ownerId", "keyPrefix", "active", "webhookCount", "updatedAt"]
+    },
+    "AutomationKeySecret": {
+      "title": "AutomationKeySecret",
+      "description": "Server-only SHA-256 hash lookup record for iPhone Shortcuts webhook keys (denied to all clients).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "maxLength": 128
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether this key hash is currently active"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO 8601 update timestamp",
+          "maxLength": 40
+        }
+      },
+      "required": ["ownerId", "active", "updatedAt"]
+    },
+    "UserPreference": {
+      "title": "UserPreference",
+      "description": "Per-user Taiwan mobile e-invoice carrier barcode (/XXXXXXX) and optional charity donate code settings.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID matching document ID",
+          "maxLength": 128
+        },
+        "carrierCode": {
+          "type": "string",
+          "description": "Taiwan MOF mobile barcode carrier (/ followed by 7 uppercase alphanumerics or + - .)",
+          "maxLength": 8,
+          "pattern": "^(\\/[0-9A-Z.+-]{7})?$"
+        },
+        "carrierAlias": {
+          "type": "string",
+          "description": "Optional friendly display name for the carrier card",
+          "maxLength": 40
+        },
+        "donateCode": {
+          "type": "string",
+          "description": "Optional Taiwan charity love code (3 to 7 digits)",
+          "maxLength": 8,
+          "pattern": "^([0-9]{3,7})?$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO 8601 update timestamp",
+          "maxLength": 40
+        }
+      },
+      "required": ["ownerId", "carrierCode", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/transactions/{transactionId}": {
+      "schema": "Transaction",
+      "description": "Per-user expense, credit card, LINE Pay, and Taiwan invoice records"
+    },
+    "/automationKeys/{uid}": {
+      "schema": "AutomationKey",
+      "description": "Server-managed iPhone Shortcuts webhook display metadata (owner read-only, server write-only)"
+    },
+    "/automationKeySecrets/{keyHash}": {
+      "schema": "AutomationKeySecret",
+      "description": "Server-only webhook secret hash lookup (client read and write denied)"
+    },
+    "/userPreferences/{uid}": {
+      "schema": "UserPreference",
+      "description": "Per-user Taiwan mobile e-invoice carrier barcode and charity donate code"
+    }
+  }
+}
