@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   CreditCard,
   ShieldAlert,
@@ -8,12 +8,14 @@ import {
   Save,
   Loader2,
   Sparkles,
-  Building2
+  Building2,
+  ImagePlus,
+  Eraser
 } from 'lucide-react';
 import {
   TAIWAN_BANKS,
   LINE_PAY_STATUS_LABELS,
-  parseAnyInput
+  parseBatchNotifications
 } from '../../shared/parsers/index.js';
 
 const TAIWAN_TEST_SAMPLES = [
@@ -73,12 +75,25 @@ export default function SmartDetectTab({ onSaveTransaction }) {
   const [bankQuery, setBankQuery] = useState('');
   const [showBanks, setShowBanks] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [ocrLoading, setOcrLoading] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState('');
   const [saveFeedback, setSaveFeedback] = useState(null);
+  const fileInputRef = useRef(null);
 
-  const parsed = useMemo(() => {
-    if (!rawText.trim()) return null;
-    return parseAnyInput({ text: rawText, sender, mode: 'auto' });
+  const batchResults = useMemo(() => {
+    if (!rawText.trim()) return [];
+    return parseBatchNotifications(rawText, sender);
   }, [rawText, sender]);
+
+  const validTransactions = useMemo(
+    () => batchResults.filter((item) => item.result?.ok && item.result.transaction).map((item) => item.result.transaction),
+    [batchResults]
+  );
+
+  const skippedItems = useMemo(
+    () => batchResults.filter((item) => item.result && !item.result.ok),
+    [batchResults]
+  );
 
   const filteredBanks = useMemo(() => {
     const q = bankQuery.trim().toLowerCase();
@@ -91,20 +106,68 @@ export default function SmartDetectTab({ onSaveTransaction }) {
     );
   }, [bankQuery]);
 
+  async function handleOcrUpload(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setOcrLoading(true);
+    setOcrProgress('正在載入繁中文字辨識引擎…');
+    setSaveFeedback(null);
+    try {
+      const { createWorker } = await import('tesseract.js');
+      const worker = await createWorker('chi_tra+eng', 1, {
+        logger: (m) => {
+          if (m.status === 'recognizing text' && typeof m.progress === 'number') {
+            setOcrProgress(`辨識截圖中 ${Math.round(m.progress * 100)}%`);
+          }
+        }
+      });
+      const { data } = await worker.recognize(file);
+      await worker.terminate();
+      const extracted = String(data?.text || '').trim();
+      if (extracted) {
+        setRawText(extracted);
+        setSender('');
+      } else {
+        setSaveFeedback({ type: 'warn', text: '截圖未辨識到清楚文字，建議改用高對比截圖或直接複製通知文字貼上。' });
+      }
+    } catch (err) {
+      setSaveFeedback({ type: 'warn', text: `截圖辨識失敗：${err?.message || '請改用直接貼上文字'}` });
+    } finally {
+      setOcrLoading(false);
+      setOcrProgress('');
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  }
+
   async function handleSaveParsed() {
-    if (!parsed?.ok || !parsed.transaction) return;
+    if (validTransactions.length === 0) return;
     setSaving(true);
     setSaveFeedback(null);
     try {
-      const res = await onSaveTransaction(parsed.transaction);
-      if (res?.ok) {
+      let created = 0;
+      let reconciled = 0;
+      let skipped = 0;
+      for (const txItem of validTransactions) {
+        const res = await onSaveTransaction(txItem);
+        if (!res?.ok) break;
+        if (res.reconciled) reconciled += 1;
+        else if (res.skipped) skipped += 1;
+        else created += 1;
+      }
+      if (validTransactions.length === 1) {
+        const only = validTransactions[0];
         setSaveFeedback({
           type: 'success',
-          text: res.reconciled
-            ? `已自動配對合併！${res.message || ''}`
-            : res.skipped
-              ? `已略過重複紀錄：${res.message || ''}`
-              : `已成功寫入雲端帳本：${parsed.transaction.bankName} · ${parsed.transaction.merchant}`
+          text: reconciled
+            ? '已自動配對合併到既有紀錄！'
+            : skipped
+              ? '此筆消費已存在，系統已自動略過重複紀錄。'
+              : `已成功寫入雲端帳本：${only.bankName} · ${only.merchant}`
+        });
+      } else {
+        setSaveFeedback({
+          type: 'success',
+          text: `批次匯入完成：新增 ${created} 筆、自動配對 ${reconciled} 筆、略過重複 ${skipped} 筆`
         });
       }
     } finally {
@@ -112,18 +175,59 @@ export default function SmartDetectTab({ onSaveTransaction }) {
     }
   }
 
-  const tx = parsed?.ok ? parsed.transaction : null;
+  const singleTx = validTransactions.length === 1 ? validTransactions[0] : null;
 
   return (
     <div className="space-y-4">
       {/* 智慧文字解析輸入區 */}
       <div className="glass-panel rounded-3xl p-4 space-y-3">
-        <div>
-          <h3 className="text-sm font-semibold text-white">全台灣銀行信用卡 ＋ LINE Pay 智慧偵測</h3>
-          <p className="mt-0.5 text-[11px] text-slate-400">
-            貼上銀行刷卡簡訊、Email 或 LINE Pay 通知內容立即測試，或點擊下方台灣實測範例。
-          </p>
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-white">全台灣銀行簡訊／網銀通知 ＋ LINE Pay</h3>
+            <p className="mt-0.5 text-[11px] text-slate-400">
+              貼上 1 則或多則（空行分隔）刷卡簡訊、網銀通知，或直接上傳截圖辨識。
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleOcrUpload}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={ocrLoading}
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-xl border border-sky-500/40 bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/25 disabled:opacity-60"
+            >
+              {ocrLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImagePlus className="h-3.5 w-3.5" />}
+              讀截圖
+            </button>
+            {rawText && (
+              <button
+                type="button"
+                onClick={() => {
+                  setRawText('');
+                  setSender('');
+                  setSaveFeedback(null);
+                }}
+                title="清空文字"
+                className="inline-flex items-center justify-center rounded-xl border border-slate-700 bg-slate-900 p-1.5 text-slate-400 hover:text-white"
+              >
+                <Eraser className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
         </div>
+
+        {ocrProgress && (
+          <div className="flex items-center gap-2 rounded-xl bg-sky-500/15 px-3 py-2 text-[11px] text-sky-200">
+            <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+            <span>{ocrProgress}</span>
+          </div>
+        )}
 
         {/* 8 組台灣實測範例 */}
         <div className="flex flex-wrap gap-1.5">
@@ -148,7 +252,7 @@ export default function SmartDetectTab({ onSaveTransaction }) {
             type="text"
             value={sender}
             onChange={(e) => setSender(e.target.value)}
-            placeholder="寄件者／銀行名稱（選填，例如：玉山銀行、LINE Pay）"
+            placeholder="寄件者／銀行名稱（選填，例如：玉山銀行、國泰世華、LINE Pay）"
             className="w-full rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
           />
           <textarea
@@ -158,84 +262,85 @@ export default function SmartDetectTab({ onSaveTransaction }) {
               setRawText(e.target.value);
               setSaveFeedback(null);
             }}
-            placeholder="貼上銀行刷卡簡訊、Email 通知，或 LINE Pay 付款明細文字..."
+            placeholder="貼上銀行刷卡簡訊、網路銀行 Email／推播通知（多筆可用空行分隔）..."
             className="w-full rounded-xl border border-slate-700/80 bg-slate-950 p-3 text-xs leading-relaxed text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
           />
         </div>
       </div>
 
-      {/* 即時解析結果預覽 */}
-      {parsed && !parsed.ok && (
+      {/* 即時解析結果預覽：若全數被攔截 */}
+      {validTransactions.length === 0 && skippedItems.length > 0 && (
         <div className="flex items-start gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-amber-200">
           <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
           <div>
             <p className="font-semibold text-amber-100">已安全攔截／略過此訊息</p>
-            <p className="mt-1 leading-relaxed text-amber-200/90">{parsed.reason}</p>
+            <p className="mt-1 leading-relaxed text-amber-200/90">{skippedItems[0].result.reason}</p>
           </div>
         </div>
       )}
 
-      {tx && (
+      {/* 單筆完整預覽 */}
+      {singleTx && (
         <div className="glass-panel rounded-3xl border border-emerald-500/30 p-4 space-y-3">
           <div className="flex items-start justify-between gap-2">
             <div>
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="inline-flex items-center gap-1 rounded-lg bg-sky-500/15 px-2 py-0.5 text-[11px] font-semibold text-sky-300">
                   <CreditCard className="h-3 w-3" />
-                  {tx.bankCode ? `[${tx.bankCode}] ` : ''}{tx.bankName}
-                  {tx.cardLast4 ? ` · ${tx.cardLast4}` : ''}
+                  {singleTx.bankCode ? `[${singleTx.bankCode}] ` : ''}{singleTx.bankName}
+                  {singleTx.cardLast4 ? ` · ${singleTx.cardLast4}` : ''}
                 </span>
-                {tx.isLinePay && (
+                {singleTx.isLinePay && (
                   <span className="inline-flex items-center gap-1 rounded-lg bg-[#06C755]/20 px-2 py-0.5 text-[11px] font-semibold text-[#06C755]">
                     <Coins className="h-3 w-3" />
-                    {LINE_PAY_STATUS_LABELS[tx.linePayStatus] || 'LINE Pay'}
+                    {LINE_PAY_STATUS_LABELS[singleTx.linePayStatus] || 'LINE Pay'}
                   </span>
                 )}
                 <span
                   className={`rounded-lg px-2 py-0.5 text-[11px] font-semibold ${
-                    tx.paymentStatus === 'declined'
+                    singleTx.paymentStatus === 'declined'
                       ? 'bg-rose-500/20 text-rose-300'
-                      : tx.type === 'refund'
+                      : singleTx.type === 'refund'
                         ? 'bg-emerald-500/20 text-emerald-300'
                         : 'bg-slate-800 text-slate-300'
                   }`}
                 >
-                  {tx.paymentStatus === 'declined' ? '刷卡失敗' : tx.type === 'refund' ? '刷退／退款' : tx.category}
+                  {singleTx.paymentStatus === 'declined' ? '刷卡失敗' : singleTx.type === 'refund' ? '刷退／退款' : singleTx.category}
                 </span>
               </div>
-              <h4 className="mt-2 text-base font-bold text-white">{tx.merchant}</h4>
+              <h4 className="mt-2 text-base font-bold text-white">{singleTx.merchant}</h4>
             </div>
             <div className="text-right">
               <p className="text-lg font-bold text-white tabular-nums">
-                {tx.currency} {tx.amount.toLocaleString('zh-TW')}
+                {singleTx.currency} {singleTx.amount.toLocaleString('zh-TW')}
               </p>
-              {tx.currency !== 'TWD' && (
-                <p className="text-[11px] text-slate-400 tabular-nums">約 NT${tx.twdAmount.toLocaleString('zh-TW')}</p>
+              {singleTx.currency !== 'TWD' && (
+                <p className="text-[11px] text-slate-400 tabular-nums">約 NT${singleTx.twdAmount.toLocaleString('zh-TW')}</p>
               )}
             </div>
           </div>
 
           {/* LINE Pay 付款拆解面板 */}
-          {tx.isLinePay && (
+          {singleTx.isLinePay && (
             <div className="grid grid-cols-3 gap-2 rounded-2xl bg-[#06C755]/10 border border-[#06C755]/25 p-3 text-center">
               <div>
                 <p className="text-[10px] text-slate-400">訂單總額</p>
-                <p className="mt-0.5 text-xs font-bold text-white tabular-nums">NT${tx.amount}</p>
+                <p className="mt-0.5 text-xs font-bold text-white tabular-nums">NT${singleTx.amount}</p>
               </div>
               <div>
                 <p className="text-[10px] text-slate-400">LINE POINTS 折抵</p>
-                <p className="mt-0.5 text-xs font-bold text-[#06C755] tabular-nums">-{tx.linePointsUsed} 點</p>
+                <p className="mt-0.5 text-xs font-bold text-[#06C755] tabular-nums">-{singleTx.linePointsUsed} 點</p>
               </div>
               <div>
                 <p className="text-[10px] text-slate-400">卡片／帳戶實付</p>
                 <p className="mt-0.5 text-xs font-bold text-white tabular-nums">
-                  NT${tx.linePayStatus === 'paid_ipass_money' ? Math.max(0, tx.amount - tx.linePointsUsed) : tx.cardPaidAmount}
+                  NT${singleTx.linePayStatus === 'paid_ipass_money' ? Math.max(0, singleTx.amount - singleTx.linePointsUsed) : singleTx.cardPaidAmount}
                 </p>
               </div>
             </div>
           )}
 
-          {tx.note && <p className="text-xs text-slate-400">{tx.note}</p>}
+          {singleTx.note && <p className="text-xs text-slate-400">{singleTx.note}</p>}
 
           <button
             type="button"
@@ -253,6 +358,60 @@ export default function SmartDetectTab({ onSaveTransaction }) {
               <span>{saveFeedback.text}</span>
             </div>
           )}
+        </div>
+      )}
+
+      {/* 多筆批次解析預覽 */}
+      {validTransactions.length > 1 && (
+        <div className="glass-panel rounded-3xl border border-emerald-500/30 p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+              <Sparkles className="h-4 w-4" />
+              批次偵測到 {validTransactions.length} 筆刷卡消費
+            </span>
+            {skippedItems.length > 0 && (
+              <span className="text-[11px] text-amber-300">已過濾 {skippedItems.length} 筆非消費</span>
+            )}
+          </div>
+          <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+            {validTransactions.map((item, idx) => (
+              <div
+                key={`${item.merchant}-${item.amount}-${idx}`}
+                className="flex items-center justify-between rounded-2xl bg-slate-900/80 px-3 py-2 text-xs"
+              >
+                <div className="min-w-0 pr-2">
+                  <p className="truncate font-semibold text-white">{item.merchant}</p>
+                  <p className="truncate text-[10px] text-slate-400">
+                    {item.bankName}{item.cardLast4 ? ` (${item.cardLast4})` : ''} · {item.category}
+                  </p>
+                </div>
+                <span className="shrink-0 font-bold text-emerald-300 tabular-nums">
+                  NT${Math.round(item.twdAmount || item.amount).toLocaleString('zh-TW')}
+                </span>
+              </div>
+            ))}
+          </div>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={handleSaveParsed}
+            className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-emerald-500 py-3 text-sm font-bold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-60"
+          >
+            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+            一鍵全部寫入雲端帳本（{validTransactions.length} 筆）
+          </button>
+          {saveFeedback && (
+            <div className="flex items-center gap-2 rounded-xl bg-emerald-500/15 p-3 text-xs text-emerald-200">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>{saveFeedback.text}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {saveFeedback && validTransactions.length === 0 && (
+        <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-200">
+          {saveFeedback.text}
         </div>
       )}
 

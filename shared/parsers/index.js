@@ -1,5 +1,11 @@
 import { TAIWAN_BANKS, detectTaiwanBank } from './taiwanBanks.js';
-import { parseTaiwanBankMessage, categorizeMerchant, isOtpOrSecurityMessage, estimateTwdAmount } from './taiwanBankParser.js';
+import {
+  parseTaiwanBankMessage,
+  categorizeMerchant,
+  isOtpOrSecurityMessage,
+  estimateTwdAmount,
+  cleanNotificationText
+} from './taiwanBankParser.js';
 import { parseLinePayMessage, isLinePayNotification, LINE_PAY_STATUS_LABELS } from './linePayParser.js';
 import { parseTaiwanQrInvoice, parseTraditionalInvoiceOcr, classifyTaiwanInvoiceQr, isValidTaiwanTaxId } from './taiwanInvoiceParser.js';
 import { computeReplayKey, evaluateDeduplication } from './deduplicator.js';
@@ -18,7 +24,9 @@ import {
  */
 export function parseAnyInput(payload = {}) {
   const mode = String(payload.mode || payload.sourceChannel || 'auto').toLowerCase();
-  const text = String(payload.text || payload.message || payload.ocrText || '').trim();
+  const rawInputText = String(payload.text || payload.message || payload.ocrText || '').trim();
+  const looksLikeHtmlEmail = /<(?:html|body|table|tr|td|div|p|br|span)\b/i.test(rawInputText);
+  const text = cleanNotificationText(rawInputText);
   const sender = String(payload.sender || payload.from || '').trim();
   const qrLeft = String(payload.qrLeft || '').trim();
   const qrRight = String(payload.qrRight || '').trim();
@@ -104,7 +112,12 @@ export function parseAnyInput(payload = {}) {
   }
 
   // 5. 台灣全銀行信用卡簡訊／Email 通知（亦自動偵測特店中的 LINEPAY* 綁卡消費）
-  const bankChannel = mode === 'bank_email' ? 'bank_email' : 'bank_sms';
+  const looksLikeEmail =
+    mode === 'bank_email' ||
+    looksLikeHtmlEmail ||
+    sender.includes('@') ||
+    /(?:親愛的(?:貴賓|卡友|客戶)|主旨[：:]|消費通知函|即時消費通知信|系統自動發送.*請勿直接回覆)/i.test(text);
+  const bankChannel = looksLikeEmail ? 'bank_email' : 'bank_sms';
   const bankRes = parseTaiwanBankMessage({
     text,
     sender,
@@ -128,6 +141,40 @@ export function parseAnyInput(payload = {}) {
   return bankRes;
 }
 
+/**
+ * 批次解析多則銀行簡訊／網路銀行通知（以空行或分隔線切分；單則或多行單筆通知則自動整段解析）
+ */
+export function parseBatchNotifications(rawText = '', sender = '') {
+  const cleaned = cleanNotificationText(rawText);
+  if (!cleaned) return [];
+
+  // 若包含明顯分隔線或空行分隔的多筆通知，逐段嘗試解析
+  const chunks = cleaned
+    .split(/\n\s*(?:---+|\*\*\*+|===+)\s*\n|\n{2,}/)
+    .map((c) => c.trim())
+    .filter((c) => c.length >= 6);
+
+  if (chunks.length <= 1) {
+    const single = parseAnyInput({ text: cleaned, sender, mode: 'auto' });
+    return single ? [{ raw: cleaned, result: single }] : [];
+  }
+
+  const parsedChunks = chunks.map((chunk) => ({
+    raw: chunk,
+    result: parseAnyInput({ text: chunk, sender, mode: 'auto' })
+  }));
+  const validCount = parsedChunks.filter((c) => c.result?.ok).length;
+
+  // 若分段後只有 0~1 筆有效，可能是單封多段換行的銀行 Email，退回整段解析
+  if (validCount <= 1) {
+    const whole = parseAnyInput({ text: cleaned, sender, mode: 'auto' });
+    if (whole?.ok) {
+      return [{ raw: cleaned, result: whole }];
+    }
+  }
+  return parsedChunks;
+}
+
 export {
   TAIWAN_BANKS,
   LINE_PAY_STATUS_LABELS,
@@ -142,6 +189,7 @@ export {
   categorizeMerchant,
   isOtpOrSecurityMessage,
   estimateTwdAmount,
+  cleanNotificationText,
   computeReplayKey,
   evaluateDeduplication,
   encodeCode39Bars,

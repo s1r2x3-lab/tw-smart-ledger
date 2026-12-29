@@ -35,7 +35,12 @@ app.use((_req, res, next) => {
 });
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: false, limit: '256kb' }));
-app.use(express.text({ type: ['text/*', 'application/octet-stream'], limit: '256kb' }));
+app.use(
+  express.text({
+    type: ['text/*', 'application/octet-stream', 'multipart/form-data', 'message/rfc822'],
+    limit: '512kb'
+  })
+);
 
 const LOTTERY_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 let lotteryCache = {
@@ -148,6 +153,7 @@ app.post('/api/shortcut-key/rotate', verifyBearerIdToken, async (req, res) => {
       active: true,
       webhookCount: prevCount,
       lastTriggeredAt: snap.exists ? snap.data()?.lastTriggeredAt || '' : '',
+      recentEvents: snap.exists && Array.isArray(snap.data()?.recentEvents) ? snap.data().recentEvents : [],
       updatedAt: now
     });
 
@@ -205,47 +211,91 @@ app.delete('/api/shortcut-key', verifyBearerIdToken, async (req, res) => {
   }
 });
 
-async function handleShortcutIngest(rawKey, payload, res) {
+function sendShortcutResponse(res, statusCode, payload, plainText = false) {
+  if (plainText) {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    const lines = [payload.bannerTitle, payload.bannerBody].filter(Boolean);
+    return res.status(statusCode).send(lines.join('\n') || '台帳通已處理');
+  }
+  return res.status(statusCode).json(payload);
+}
+
+async function recordWebhookEvent(keyMetaRef, event, incrementCount = false) {
+  try {
+    const snap = await keyMetaRef.get();
+    if (!snap.exists) return;
+    const prev = Array.isArray(snap.data()?.recentEvents) ? snap.data().recentEvents : [];
+    const nextEvents = [
+      {
+        at: event.at,
+        status: String(event.status || 'info').slice(0, 24),
+        channel: String(event.channel || 'auto').slice(0, 24),
+        summary: String(event.summary || '').slice(0, 120)
+      },
+      ...prev
+    ].slice(0, 5);
+    const patch = {
+      lastTriggeredAt: event.at,
+      recentEvents: nextEvents,
+      updatedAt: event.at
+    };
+    if (incrementCount) {
+      patch.webhookCount = FieldValue.increment(1);
+    }
+    await keyMetaRef.update(patch);
+  } catch (err) {
+    console.warn('recordWebhookEvent failed:', err?.message || err);
+  }
+}
+
+async function handleShortcutIngest(rawKey, payload, res, options = {}) {
+  const plainText = options.plainText === true;
   try {
     const cleanKey = String(rawKey || '').trim();
     if (!cleanKey || !cleanKey.startsWith('twl_')) {
-      return res.status(401).json({
+      return sendShortcutResponse(res, 401, {
         ok: false,
         bannerTitle: '台帳通驗證失敗',
         bannerBody: '請先在 App 內產生並填入有效的 iPhone 捷徑金鑰'
-      });
+      }, plainText);
     }
 
     const keyHash = sha256Hex(cleanKey);
     const secretSnap = await adminDb.collection('automationKeySecrets').doc(keyHash).get();
 
     if (!secretSnap.exists || secretSnap.data()?.active !== true) {
-      return res.status(401).json({
+      return sendShortcutResponse(res, 401, {
         ok: false,
         bannerTitle: '台帳通金鑰已失效',
         bannerBody: '此捷徑金鑰不存在或已停用，請重新產生金鑰'
-      });
+      }, plainText);
     }
 
     const ownerId = secretSnap.data().ownerId;
     const keyMetaRef = adminDb.collection('automationKeys').doc(ownerId);
+    const now = new Date().toISOString();
 
     const parsed = parseAnyInput(payload || {});
     if (!parsed.ok) {
-      return res.status(200).json({
+      await recordWebhookEvent(keyMetaRef, {
+        at: now,
+        status: 'skipped',
+        channel: payload?.mode || 'auto',
+        summary: parsed.reason || '已略過非消費訊息'
+      });
+      return sendShortcutResponse(res, 200, {
         ok: true,
         skipped: true,
         reason: parsed.reason || '已略過非消費訊息',
         bannerTitle: '台帳通已略過訊息',
         bannerBody: parsed.reason || '此訊息非刷卡消費或屬於 OTP 驗證碼'
-      });
+      }, plainText);
     }
 
     const tx = parsed.transaction;
     if (Array.isArray(tx.invoiceItems)) {
       tx.invoiceItems = tx.invoiceItems.slice(0, 10);
     }
-    const now = new Date().toISOString();
 
     const recentSnap = await adminDb
       .collection('transactions')
@@ -257,14 +307,20 @@ async function handleShortcutIngest(rawKey, payload, res) {
     const dedup = evaluateDeduplication(tx, recentList);
 
     if (dedup.action === 'exact_duplicate') {
-      return res.status(200).json({
+      await recordWebhookEvent(keyMetaRef, {
+        at: now,
+        status: 'duplicate',
+        channel: tx.sourceChannel,
+        summary: `略過重複：${tx.merchant} NT$${tx.twdAmount}`
+      });
+      return sendShortcutResponse(res, 200, {
         ok: true,
         skipped: true,
         dedupAction: 'exact_duplicate',
         matchedId: dedup.matchedId,
         bannerTitle: '台帳通：已略過重複紀錄',
         bannerBody: dedup.reason
-      });
+      }, plainText);
     }
 
     if (dedup.action === 'merge_reconcile' && dedup.matchedId) {
@@ -275,17 +331,23 @@ async function handleShortcutIngest(rawKey, payload, res) {
         ...safePatch,
         updatedAt: now
       });
-      await keyMetaRef.update({
-        webhookCount: FieldValue.increment(1),
-        lastTriggeredAt: now
-      });
-      return res.status(200).json({
+      await recordWebhookEvent(
+        keyMetaRef,
+        {
+          at: now,
+          status: 'reconciled',
+          channel: tx.sourceChannel,
+          summary: `自動配對：${tx.merchant} NT$${tx.twdAmount}`
+        },
+        true
+      );
+      return sendShortcutResponse(res, 200, {
         ok: true,
         reconciled: true,
         transactionId: dedup.matchedId,
         bannerTitle: `已配對合併：${tx.merchant}`,
         bannerBody: dedup.reason
-      });
+      }, plainText);
     }
 
     const docData = {
@@ -295,10 +357,16 @@ async function handleShortcutIngest(rawKey, payload, res) {
       updatedAt: now
     };
     const createdRef = await adminDb.collection('transactions').add(docData);
-    await keyMetaRef.update({
-      webhookCount: FieldValue.increment(1),
-      lastTriggeredAt: now
-    });
+    await recordWebhookEvent(
+      keyMetaRef,
+      {
+        at: now,
+        status: 'created',
+        channel: tx.sourceChannel,
+        summary: `已記帳：${tx.bankName || '刷卡'} · ${tx.merchant} NT$${tx.twdAmount}`
+      },
+      true
+    );
 
     const lpTag = tx.isLinePay ? `｜${LINE_PAY_STATUS_LABELS[tx.linePayStatus] || 'LINE Pay'}` : '';
     const cardTag = tx.bankName ? `${tx.bankName}${tx.cardLast4 ? `(${tx.cardLast4})` : ''}` : '自動記帳';
@@ -308,51 +376,105 @@ async function handleShortcutIngest(rawKey, payload, res) {
         ? `已記錄退款：${tx.merchant}`
         : `已自動記帳 NT$${tx.twdAmount}`;
 
-    return res.status(201).json({
+    return sendShortcutResponse(res, 201, {
       ok: true,
       transactionId: createdRef.id,
       transaction: { id: createdRef.id, ...docData },
       bannerTitle,
       bannerBody: `${cardTag} · ${tx.merchant} ${tx.currency} ${tx.amount}${lpTag}`
-    });
+    }, plainText);
   } catch (err) {
     console.error('ingest shortcut error:', err?.message || 'internal_error');
-    return res.status(500).json({
+    return sendShortcutResponse(res, 500, {
       ok: false,
       bannerTitle: '台帳通處理錯誤',
       bannerBody: '伺服器暫時無法寫入紀錄，請稍後再試'
-    });
+    }, plainText);
   }
+}
+
+function cleanQueryStr(v) {
+  return typeof v === 'string' ? v.trim() : '';
+}
+
+function extractMultipartText(rawBody = '') {
+  if (!rawBody || !rawBody.includes('Content-Disposition:')) return rawBody;
+  const parts = rawBody.split(/--[^\r\n]+/);
+  const texts = [];
+  for (const part of parts) {
+    const idx = part.indexOf('\r\n\r\n');
+    if (idx === -1) continue;
+    const header = part.slice(0, idx);
+    if (/content-type:\s*image\//i.test(header)) continue;
+    const val = part.slice(idx + 4).replace(/\r\n$/, '').trim();
+    if (val) texts.push(val);
+  }
+  return texts.join('\n').trim() || rawBody;
 }
 
 function normalizeShortPayload(req) {
   const q = req.query || {};
   const body = req.body;
+  const rawAmt = q.a ?? q.amount;
   const fromQuery = {
-    mode: q.mode || (q.a || q.amount ? 'apple_pay' : 'auto'),
-    amount: q.a ?? q.amount ?? undefined,
-    merchant: q.m ?? q.merchant ?? '',
-    cardName: q.c ?? q.card ?? q.cardName ?? '',
-    sender: q.s ?? q.sender ?? '',
-    text: q.t ?? q.text ?? ''
+    mode: cleanQueryStr(q.mode) || (rawAmt !== undefined && String(rawAmt).trim() !== '' ? 'apple_pay' : 'auto'),
+    amount: rawAmt !== undefined ? String(rawAmt).trim() : undefined,
+    currency: cleanQueryStr(q.cur || q.currency) || undefined,
+    merchant: cleanQueryStr(q.m || q.merchant),
+    cardName: cleanQueryStr(q.c || q.card || q.cardName),
+    sender: cleanQueryStr(q.s || q.sender),
+    text: cleanQueryStr(q.t || q.text)
   };
 
   if (typeof body === 'string' && body.trim()) {
+    const trimmed = body.trim();
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      try {
+        const parsedJson = JSON.parse(trimmed);
+        if (parsedJson && typeof parsedJson === 'object') {
+          return {
+            ...fromQuery,
+            ...parsedJson,
+            amount: parsedJson.amount ?? parsedJson.a ?? fromQuery.amount,
+            currency: parsedJson.currency ?? parsedJson.cur ?? fromQuery.currency,
+            merchant: parsedJson.merchant ?? parsedJson.m ?? fromQuery.merchant,
+            cardName: parsedJson.cardName ?? parsedJson.card ?? parsedJson.c ?? fromQuery.cardName,
+            sender: parsedJson.sender ?? parsedJson.s ?? fromQuery.sender,
+            text: parsedJson.text ?? parsedJson.message ?? parsedJson.t ?? fromQuery.text
+          };
+        }
+      } catch {
+        // 非 JSON 則依純文字／multipart 處理
+      }
+    }
     return {
       ...fromQuery,
-      mode: q.mode || 'auto',
-      text: body.trim()
+      mode: cleanQueryStr(q.mode) || 'auto',
+      text: extractMultipartText(trimmed)
     };
   }
   if (body && typeof body === 'object' && Object.keys(body).length > 0) {
+    const knownText = body.text ?? body.message ?? body.body ?? body.content ?? body.t;
+    const knownAmount = body.amount ?? body.a;
+    // 若 iOS 捷徑用 x-www-form-urlencoded 送出整段原始簡訊，整段文字常會變成唯一 key
+    let fallbackText = fromQuery.text;
+    if (!knownText && knownAmount === undefined) {
+      const entries = Object.entries(body)
+        .map(([k, v]) => (v ? `${k}=${v}` : k))
+        .filter(Boolean);
+      if (entries.length > 0) {
+        fallbackText = entries.join('\n').trim();
+      }
+    }
     return {
       ...fromQuery,
       ...body,
-      amount: body.amount ?? body.a ?? fromQuery.amount,
+      amount: knownAmount ?? fromQuery.amount,
+      currency: body.currency ?? body.cur ?? fromQuery.currency,
       merchant: body.merchant ?? body.m ?? fromQuery.merchant,
       cardName: body.cardName ?? body.card ?? body.c ?? fromQuery.cardName,
       sender: body.sender ?? body.s ?? fromQuery.sender,
-      text: body.text ?? body.message ?? body.t ?? fromQuery.text
+      text: knownText ?? fallbackText
     };
   }
   return fromQuery;
@@ -362,15 +484,18 @@ function normalizeShortPayload(req) {
  * 超簡化 iPhone 捷徑短網址端點（免標頭、免 JSON）：
  *  - GET  /s/:key?a=155&m=星巴克&c=玉山銀行  （Apple Pay 免展開進階設定）
  *  - POST /s/:key  （純文字 body 直接送入銀行簡訊／Email／LINE Pay 截圖文字）
+ *  - 可選 ?fmt=text 直接回傳適合 iPhone 通知橫幅的純文字
  */
 app.get('/s/:key', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  return handleShortcutIngest(req.params.key, normalizeShortPayload(req), res);
+  const plainText = String(req.query?.fmt || '').toLowerCase() === 'text';
+  return handleShortcutIngest(req.params.key, normalizeShortPayload(req), res, { plainText });
 });
 
 app.post('/s/:key', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  return handleShortcutIngest(req.params.key, normalizeShortPayload(req), res);
+  const plainText = String(req.query?.fmt || '').toLowerCase() === 'text';
+  return handleShortcutIngest(req.params.key, normalizeShortPayload(req), res, { plainText });
 });
 
 /**
@@ -380,7 +505,8 @@ app.post('/api/ingest/shortcut', async (req, res) => {
   const authHeader = req.headers.authorization || '';
   const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   const rawKey = bearer || String(req.headers['x-shortcut-key'] || req.body?.shortcutKey || '').trim();
-  return handleShortcutIngest(rawKey, req.body || {}, res);
+  const plainText = String(req.query?.fmt || '').toLowerCase() === 'text';
+  return handleShortcutIngest(rawKey, req.body || {}, res, { plainText });
 });
 
 // 靜態資源與 SPA 路由

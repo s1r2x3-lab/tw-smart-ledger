@@ -6,7 +6,7 @@ import { detectTaiwanBank } from './taiwanBanks.js';
  */
 const OTP_PATTERNS = [
   /驗證碼|動態密碼|動態驗證|交易密碼|一次性密碼|認證碼|簡訊密碼|安全碼|確認碼/u,
-  /切勿告知他人|勿告知他人|請勿轉傳|切勿洩漏|請勿提供給他人|防詐騙/u,
+  /切勿告知他人|勿告知他人|請勿轉傳|切勿洩漏|請勿提供給他人/u,
   /3d\s*安全驗證|3d\s*驗證|網路交易安全驗證|身分驗證|身份驗證|裝置綁定|行動裝置認證/i,
   /(?<![a-z])(?:otp|one[- ]?time(?: pass(?:word|code)| code)?|verification code|security code|passcode|3-?d secure)(?![a-z])/i,
   /(?:do not|don't|never)\s+(?:share|disclose|reveal|forward|give|tell)/i,
@@ -53,6 +53,34 @@ const CURRENCY_RATES_FALLBACK = {
   AUD: 21.0,
   THB: 0.94
 };
+
+/**
+ * 將銀行 HTML 通知信或含雜訊的推播文字清理為乾淨純文字
+ */
+export function cleanNotificationText(raw = '') {
+  if (!raw || typeof raw !== 'string') return '';
+  let text = raw;
+  if (/<(?:html|body|table|tr|td|div|p|br|span|style|head)\b/i.test(text)) {
+    text = text
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<head[\s\S]*?<\/head>/gi, ' ')
+      .replace(/<(?:br|\/p|\/div|\/tr|\/li|\/h[1-6])\b[^>]*>/gi, '\n')
+      .replace(/<\/td>\s*<td[^>]*>/gi, '：')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;/gi, "'");
+  }
+  return text
+    .replace(/\r\n/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
 
 export function categorizeMerchant(merchant = '', extraText = '') {
   const target = `${merchant} ${extraText}`;
@@ -101,10 +129,10 @@ export function estimateTwdAmount(amount, currency = 'TWD') {
 function extractAmountAndCurrency(text) {
   // 優先抓「金額/消費/刷卡/授權/扣款/實付/總計」附近數字，避免抓到卡號末四碼或時間
   const patterns = [
-    /(?:新台幣|新臺幣|台幣|臺幣|NT\$?|TWD)\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.([0-9]{1,2}))?\s*元?/i,
-    /(?:消費金額|刷卡金額|授權金額|交易金額|扣款金額|金額|消費|刷卡|授權|實付|付款|退款|刷退)[：:\s]*(?:新台幣|新臺幣|台幣|臺幣|NT\$?|TWD|USD|JPY|EUR|KRW|HKD|GBP|SGD|CNY|US\$|¥|\$)?\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.([0-9]{1,2}))?\s*(?:元|TWD|USD|JPY|EUR|KRW|HKD)?/i,
+    /(?:新台幣|新臺幣|台幣|臺幣|NT\$?|NTD|TWD)\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.([0-9]{1,2}))?\s*元?/i,
+    /(?:消費金額|刷卡金額|授權金額|交易金額|扣款金額|簽帳金額|折合台幣|折合臺幣|金額|消費|刷卡|簽帳|授權|實付|付款|退款|刷退)[：:\s\n]*(?:新台幣|新臺幣|台幣|臺幣|NT\$?|NTD|TWD|USD|JPY|EUR|KRW|HKD|GBP|SGD|CNY|US\$|¥|\$)?\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.([0-9]{1,2}))?\s*(?:元|TWD|NTD|USD|JPY|EUR|KRW|HKD)?/i,
     /(USD|JPY|EUR|KRW|HKD|GBP|SGD|CNY|AUD|THB|US\$|HK\$|NT\$|¥|€|£)\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.([0-9]{1,2}))?/i,
-    /([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.([0-9]{1,2}))?\s*(元|TWD|USD|JPY|EUR|KRW|HKD)/i
+    /([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.([0-9]{1,2}))?\s*(元|TWD|NTD|USD|JPY|EUR|KRW|HKD)/i
   ];
 
   // 檢查是否有明確外幣代碼
@@ -146,7 +174,7 @@ function extractAmountAndCurrency(text) {
 
 function extractCardLast4(text) {
   const patterns = [
-    /(?:卡號末四碼|卡號後四碼|卡號末4碼|末四碼|後四碼|末4碼|後4碼|卡號|尾號|ending(?:\s+in)?|\*{2,4}|X{2,4})[：:\s()（）]*([0-9]{4})(?![0-9])/i,
+    /(?:卡號末四碼|卡號後四碼|卡號末4碼|末四碼|後四碼|末4碼|後4碼|卡尾號|尾號|尾碼|卡號|ending(?:\s+in)?|\*{2,4}|X{2,4})[：:\s\-()（）*X]*([0-9]{4})(?![0-9])/i,
     /\(\s*([0-9]{4})\s*\)/
   ];
   for (const rx of patterns) {
@@ -158,8 +186,8 @@ function extractCardLast4(text) {
 
 function extractMerchant(text, bankName = '') {
   const patterns = [
-    /(?:特約商店|消費商店|交易商店|特店名稱|特店|商店名稱|商店|商家|店家|通路)[：:\s]+([^\n，,。；;]{2,50})/,
-    /(?:於|在)\s*([^\n，,。；;於在]{2,45}?)\s*(?:刷卡|消費|授權|付款|交易|扣款|新台幣|新臺幣|NT\$|TWD|\$)/,
+    /(?:特約商店|消費商店|交易商店|消費地點|交易地點|消費通路|特店名稱|商戶名稱|特店|商店名稱|商店|商家|店家|通路)[：:\s\n]+([^\n，,。；;]{2,50})/,
+    /(?:於|在)\s*([^\n，,。；;於在]{2,45}?)\s*(?:刷卡|簽帳|消費|授權|付款|交易|扣款|新台幣|新臺幣|台幣|臺幣|NT\$|NTD|TWD|\$)/,
     /\bat\s+([A-Za-z0-9\u4e00-\u9fff*._\-\s]{2,45}?)(?:\s+on\s+|\.|,|\n|$)/i
   ];
 
@@ -168,9 +196,9 @@ function extractMerchant(text, bankName = '') {
     if (m && m[1]) {
       const cleaned = m[1]
         .replace(/^(?:貴戶|您|卡友|信用卡|卡片)\s*/, '')
-        .replace(/\s*(?:刷卡|消費|授權|金額|成功|通知).*$/, '')
+        .replace(/\s*(?:刷卡|簽帳|消費|授權|金額|成功|通知).*$/, '')
         .trim();
-      if (cleaned.length >= 2 && cleaned !== bankName) {
+      if (cleaned.length >= 2 && cleaned !== bankName && !/^\d{1,2}[:/]\d{2}$/.test(cleaned)) {
         return cleaned.slice(0, 80);
       }
     }
@@ -219,13 +247,18 @@ function extractDateTime(text) {
 export function parseTaiwanBankMessage({ text = '', sender = '', sourceChannel = 'bank_sms', cardName = '', merchant = '', amount = null, currency = 'TWD', date = null }) {
   // 1. Apple Pay 捷徑結構化輸入
   if (sourceChannel === 'apple_pay' && (amount !== null && amount !== undefined && amount !== '')) {
-    const numericAmount = Number(String(amount).replace(/[^0-9.]/g, ''));
+    const rawAmountStr = String(amount).trim();
+    const numericAmount = Number(rawAmountStr.replace(/[^0-9.]/g, ''));
     if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
       return { ok: false, ignored: true, reason: 'Apple Pay 金額為空或無法辨識（可能是交通閘門預扣）' };
     }
+    const inferredCurMatch = rawAmountStr.match(/(NT\$|US\$|HK\$|JP¥|USD|JPY|EUR|KRW|HKD|GBP|SGD|CNY|AUD|THB|TWD|NTD|¥|€|£|₩|\$)/i);
+    const effectiveCurrency = currency && currency !== 'TWD'
+      ? currency
+      : (inferredCurMatch ? inferredCurMatch[1] : (currency || 'TWD'));
     const bank = detectTaiwanBank(`${cardName} ${text}`, sender);
     const cleanMerchant = (merchant || extractMerchant(text) || 'Apple Pay 消費').trim();
-    const normCur = normalizeCurrency(currency);
+    const normCur = normalizeCurrency(effectiveCurrency);
     const isLinePay = /line\s*pay|linepay|連加/i.test(`${cleanMerchant} ${text}`);
     return {
       ok: true,
@@ -257,7 +290,7 @@ export function parseTaiwanBankMessage({ text = '', sender = '', sourceChannel =
     };
   }
 
-  const cleanText = String(text || '').trim();
+  const cleanText = cleanNotificationText(String(text || ''));
   if (!cleanText) {
     return { ok: false, ignored: true, reason: '訊息內容為空' };
   }

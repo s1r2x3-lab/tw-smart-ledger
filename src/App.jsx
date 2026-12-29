@@ -346,6 +346,49 @@ export default function App() {
     }
   }
 
+  async function handleUpdateTransaction(txId, patch) {
+    if (!auth.currentUser || !txId) return { ok: false };
+    const existing = transactions.find((t) => t.id === txId);
+    if (!existing) return { ok: false };
+
+    const now = new Date().toISOString();
+    const nextAmount = Number(patch.amount ?? existing.amount ?? 0);
+    const nextIsLinePay = Boolean(patch.isLinePay ?? existing.isLinePay);
+    const nextPts = nextIsLinePay ? Math.max(0, Number(patch.linePointsUsed ?? existing.linePointsUsed ?? 0)) : 0;
+    const nextLpStatus = !nextIsLinePay
+      ? 'none'
+      : nextPts >= nextAmount
+        ? 'paid_points_only'
+        : nextPts > 0
+          ? 'paid_mixed_points'
+          : (patch.linePayStatus && patch.linePayStatus !== 'none' ? patch.linePayStatus : 'paid_credit_card');
+
+    const safeUpdate = {
+      amount: nextAmount,
+      twdAmount: Number(patch.twdAmount ?? (existing.currency === 'TWD' ? nextAmount : existing.twdAmount ?? nextAmount)),
+      merchant: String(patch.merchant ?? existing.merchant ?? '未命名消費').trim().slice(0, 120) || '未命名消費',
+      category: String(patch.category ?? existing.category ?? '其他消費').trim().slice(0, 32) || '其他消費',
+      transactionDate: String(patch.transactionDate ?? existing.transactionDate ?? now).slice(0, 40),
+      bankCode: String(patch.bankCode ?? existing.bankCode ?? '').slice(0, 12),
+      bankName: String(patch.bankName ?? existing.bankName ?? '').slice(0, 48),
+      cardLast4: /^[0-9]{4}$/.test(String(patch.cardLast4 ?? '')) ? String(patch.cardLast4) : '',
+      isLinePay: nextIsLinePay,
+      linePayStatus: nextLpStatus,
+      linePointsUsed: nextPts,
+      cardPaidAmount: Math.max(0, nextAmount - nextPts),
+      note: String(patch.note ?? existing.note ?? '').trim().slice(0, 500),
+      updatedAt: now
+    };
+
+    try {
+      await updateDoc(doc(db, 'transactions', txId), safeUpdate);
+      return { ok: true };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `transactions/${txId}`);
+      return { ok: false };
+    }
+  }
+
   async function handleDeleteTransaction(txId) {
     if (!auth.currentUser || !txId) return;
     try {
@@ -364,24 +407,24 @@ export default function App() {
     <div className="min-h-screen bg-slate-950 text-slate-100">
       {/* 頂部導覽列 */}
       <header className="safe-top sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/85 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-lg items-center justify-between px-4 pb-3 pt-1">
-          <div className="flex items-center gap-2.5">
-            <img src="/icon.svg" alt="台帳通" className="h-8 w-8 rounded-xl shadow" />
-            <div>
-              <h1 className="text-base font-bold tracking-tight text-white">台帳通</h1>
-              <p className="text-[10px] text-emerald-400">iPhone 自動記帳・全銀行・LINE Pay・發票</p>
+        <div className="mx-auto flex max-w-lg items-center justify-between gap-2 px-4 pb-3 pt-1">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <img src="/icon.svg" alt="台帳通" className="h-8 w-8 shrink-0 rounded-xl shadow" />
+            <div className="min-w-0">
+              <h1 className="truncate text-base font-bold leading-tight tracking-tight text-white">台帳通</h1>
+              <p className="truncate text-[10px] text-emerald-400">自動記帳・全銀行・LINE Pay・發票</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={() => setCarrierModalOpen(true)}
-              className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 transition hover:bg-emerald-500/25 active:scale-95"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300 transition hover:bg-emerald-500/25 active:scale-95"
               title="顯示結帳用手機條碼載具"
             >
-              <Barcode className="h-3.5 w-3.5" />
-              載具
+              <Barcode className="h-3.5 w-3.5 shrink-0" />
+              <span>載具</span>
             </button>
 
             {authReady && (
@@ -389,17 +432,17 @@ export default function App() {
                 <button
                   type="button"
                   onClick={signOutUser}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-200 hover:border-slate-600"
+                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-700/80 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-200 hover:border-slate-600"
                 >
-                  <span className="max-w-[76px] truncate">{user.displayName || user.email}</span>
-                  <LogOut className="h-3.5 w-3.5 text-slate-400" />
+                  <span className="max-w-[74px] truncate">{user.displayName || user.email}</span>
+                  <LogOut className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                 </button>
               ) : (
                 <button
                   type="button"
                   disabled={signingIn}
                   onClick={() => ensureSignedIn()}
-                  className="inline-flex items-center gap-1 rounded-full bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-70"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-70"
                 >
                   {signingIn ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <LogIn className="h-3.5 w-3.5" />}
                   {signingIn ? '登入中…' : '登入'}
@@ -504,6 +547,7 @@ export default function App() {
           <TransactionsTab
             transactions={transactions}
             onDeleteTransaction={handleDeleteTransaction}
+            onUpdateTransaction={handleUpdateTransaction}
             onSaveTransaction={handleSaveTransaction}
           />
         )}
