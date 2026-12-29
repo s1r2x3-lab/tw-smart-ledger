@@ -14,6 +14,7 @@ import {
   Calendar
 } from 'lucide-react';
 import { LINE_PAY_STATUS_LABELS, checkAllTransactionsLottery } from '../../shared/parsers/index.js';
+import GmailOneClickSyncCard from './GmailOneClickSyncCard.jsx';
 
 function formatTwd(n) {
   return `NT$${Math.round(Number(n) || 0).toLocaleString('zh-TW')}`;
@@ -33,6 +34,7 @@ export default function OverviewTab({
   onNavigate,
   onOpenLottery,
   onOpenCheckoutBarcode,
+  onSaveTransaction,
   onSignIn
 }) {
   const [selectedMonth, setSelectedMonth] = useState('all');
@@ -212,6 +214,11 @@ export default function OverviewTab({
           </div>
         </div>
       </div>
+
+      {/* 一鍵自動同步 Gmail 刷卡明細 */}
+      {onSaveTransaction && (
+        <GmailOneClickSyncCard onSaveTransaction={onSaveTransaction} />
+      )}
 
       {/* 訪客提示條（未登入也可立即體驗所有掃描與解析功能，儲存時再登入） */}
       {!user && (

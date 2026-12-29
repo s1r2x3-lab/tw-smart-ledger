@@ -47,6 +47,7 @@ import SmartDetectTab from './components/SmartDetectTab.jsx';
 import TransactionsTab from './components/TransactionsTab.jsx';
 import ShortcutsGuideTab from './components/ShortcutsGuideTab.jsx';
 import { CarrierCheckoutModal } from './components/CarrierBarcodeSvg.jsx';
+import { clearAccessToken } from './services/googleAuth.js';
 
 const TABS = [
   { id: 'overview', label: '總覽', icon: LayoutDashboard },
@@ -124,6 +125,7 @@ export default function App() {
       }
 
       if (!currentUser) {
+        clearAccessToken();
         setTransactions([]);
         setKeyStatus(null);
         setPreference(null);
@@ -524,6 +526,7 @@ export default function App() {
             }}
             onOpenLottery={openLotteryAndCarrier}
             onOpenCheckoutBarcode={() => setCarrierModalOpen(true)}
+            onSaveTransaction={handleSaveTransaction}
             onSignIn={ensureSignedIn}
           />
         )}
